@@ -1,0 +1,3 @@
+tags:
+  aot:
+    skip: "Run standalone AOT consumer build tests via: dart test --run-skipped -t aot"

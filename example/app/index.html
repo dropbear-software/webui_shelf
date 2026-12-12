@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}}</title>
+  <script type="module" nonce="{{cspNonce}}">
+    document.documentElement.dataset.hydrated = 'true';
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <nav aria-label="Primary">
+      <strong>{{navTitle}}</strong>
+      <a href="/">Home</a>
+      <a href="/users/42">User 42</a>
+      <a href="/stream">Stream</a>
+      <a href="/stream/live">Live Session</a>
+    </nav>
+  </header>
+  <main>
+    <route path="/" component="home-page" exact />
+    <route path="/users/:id" component="user-page" exact />
+    <route path="/stream" component="stream-page" exact />
+  </main>
+</body>
+</html>
