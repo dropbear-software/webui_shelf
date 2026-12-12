@@ -85,11 +85,32 @@ void main() {
       expect(csp, contains("style-src-attr 'unsafe-inline'"));
 
       final html = getRes.body;
+      expect(html, isNot(contains('{{')));
       expect(html, contains('Microsoft WebUI on Dart Shelf'));
       expect(html, contains('36 µs Native SSR'));
+      expect(html, contains('<link rel="stylesheet" href="/transitions.css">'));
       expect(html, contains('<meta name="webui-nonce" content="$nonce">'));
-      expect(html, contains('<style nonce="$nonce"'));
-      expect(html, contains('<script type="module" nonce="$nonce">'));
+      final styleTags = RegExp(r'<style\b[^>]*>').allMatches(html).toList();
+      expect(styleTags, isNotEmpty);
+      for (final match in styleTags) {
+        expect(match.group(0), contains('nonce="$nonce"'));
+      }
+      expect(
+        html,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/streaming\\.js"[^>]*nonce="$nonce"',
+          ),
+        ),
+      );
+      expect(
+        html,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/index\\.js"[^>]*nonce="$nonce"',
+          ),
+        ),
+      );
 
       final headRes = await client.head(
         baseUri.replace(path: '/'),
@@ -211,6 +232,15 @@ void main() {
       );
       expect(finalStreamRes.statusCode, equals(200));
       expect(finalStreamRes.headers['x-accel-buffering'], equals('no'));
+      final finalStreamNonce = RegExp(r"'nonce-([A-Za-z0-9_-]{22})'")
+          .firstMatch(finalStreamRes.headers['content-security-policy']!)!
+          .group(1)!;
+      expect(finalStreamRes.body, isNot(contains('{{')));
+      for (final match in RegExp(
+        r'<style\b[^>]*>',
+      ).allMatches(finalStreamRes.body)) {
+        expect(match.group(0), contains('nonce="$finalStreamNonce"'));
+      }
       expect(finalStreamRes.body, contains('Summary Boundary Ready'));
       expect(finalStreamRes.body, contains('Final Boundary Complete'));
       expect(finalStreamRes.body, matches(terminalRecordPattern));
@@ -220,6 +250,15 @@ void main() {
         headers: const <String, String>{'Accept': 'text/html'},
       );
       expect(liveStreamRes.statusCode, equals(200));
+      final liveStreamNonce = RegExp(r"'nonce-([A-Za-z0-9_-]{22})'")
+          .firstMatch(liveStreamRes.headers['content-security-policy']!)!
+          .group(1)!;
+      expect(liveStreamRes.body, isNot(contains('{{')));
+      for (final match in RegExp(
+        r'<style\b[^>]*>',
+      ).allMatches(liveStreamRes.body)) {
+        expect(match.group(0), contains('nonce="$liveStreamNonce"'));
+      }
       expect(liveStreamRes.body, contains('Connecting...'));
       expect(liveStreamRes.body, contains('Live Tick 1'));
       expect(liveStreamRes.body, contains('Live Online'));
@@ -265,6 +304,7 @@ void main() {
         '--public',
         publicTempDir.path,
         '--port=0',
+        '--delay-ms=0',
       ], workingDirectory: Directory.current.path);
       addTearDown(proc.kill);
 
@@ -612,7 +652,7 @@ _resolveOrCompileTestProtocol() async {
   );
   final result = await Process.run(webuiCli, <String>[
     'build',
-    'example/app',
+    'example/web',
     '--out',
     tempOut.path,
     '--plugin',
@@ -623,7 +663,7 @@ _resolveOrCompileTestProtocol() async {
   if (result.exitCode != 0) {
     tempOut.deleteSync(recursive: true);
     throw StateError(
-      '`$webuiCli build example/app` failed (exit ${result.exitCode}):\n'
+      '`$webuiCli build example/web` failed (exit ${result.exitCode}):\n'
       '${result.stdout}\n${result.stderr}',
     );
   }

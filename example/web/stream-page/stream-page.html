@@ -1,0 +1,31 @@
+<template>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="/">webui_shelf</a>
+    <nav aria-label="Primary navigation">
+      <a href="/">Home</a>
+      <a href="/users/42">User 42</a>
+      <a href="/users/999">Missing User (404)</a>
+      <a href="/stream">Stream (Final)</a>
+      <a href="/stream/live">Live Session (Updatable)</a>
+    </nav>
+  </header>
+  <main id="main" class="route-surface" tabindex="-1">
+    <h1>Progressive Boundary Stream</h1>
+    <p class="intro">
+      The document shell flushes immediately while each <code>&lt;boundary&gt;</code>
+      slot resolves or receives live server state patches.
+    </p>
+    <h2>1. Summary Slot (Final Mode)</h2>
+    <boundary name="summary">
+      <metric-card label="{{label}}"></metric-card>
+    </boundary>
+    <h2>2. Live Status Slot (Updatable Mode on /stream/live)</h2>
+    <boundary name="live-status" key="{{statusKey}}">
+      <metric-card label="{{label}}"></metric-card>
+    </boundary>
+  </main>
+  <footer class="site-footer">
+    HTML first. Native Rust SSR + Dart Shelf HTTP delivery.
+  </footer>
+</template>

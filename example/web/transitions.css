@@ -1,0 +1,26 @@
+::view-transition-old(page-content) {
+  animation: 140ms ease-out both fade-out;
+}
+
+::view-transition-new(page-content) {
+  animation: 200ms ease-in both fade-in;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(page-content),
+  ::view-transition-new(page-content) {
+    animation: none;
+  }
+}

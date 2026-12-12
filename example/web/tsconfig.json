@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "experimentalDecorators": true,
+    "useDefineForClassFields": false,
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "@microsoft/webui-framework": ["./types/webui.d.ts"],
+      "@microsoft/webui-framework/*": ["./types/webui.d.ts"],
+      "@microsoft/webui-delivery/*": ["./types/webui.d.ts"]
+    }
+  },
+  "include": ["**/*.ts"]
+}

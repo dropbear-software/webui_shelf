@@ -1,0 +1,110 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+  color: light-dark(#172033, #e6edf7);
+  background: light-dark(#f7f8fb, #0d131f);
+  --accent: light-dark(#244bc5, #7ba4ff);
+  --surface: light-dark(#ffffff, #151e30);
+  --border: light-dark(#d5dbea, #2a3752);
+  --muted: light-dark(#46536b, #9aa8c2);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-thickness: 0.15em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.site-header,
+.route-surface,
+.site-footer {
+  width: min(100% - 3rem, 52rem);
+  margin-inline: auto;
+}
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 1.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  color: inherit;
+  font-size: 1.2rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+}
+
+.route-surface {
+  padding-block: clamp(2rem, 6vw, 3.5rem);
+  view-transition-name: page-content;
+}
+
+h1 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(1.85rem, 5vw, 2.75rem);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin-block: 1.5rem 0.5rem;
+}
+
+p {
+  max-width: 64ch;
+}
+
+.intro {
+  font-size: 1.1rem;
+  color: var(--muted);
+}
+
+.site-footer {
+  padding-block: 1.5rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.skip-link {
+  position: absolute;
+  top: -10rem;
+  left: 1rem;
+  padding: 0.75rem;
+  background: var(--surface);
+  z-index: 1;
+}
+
+.skip-link:focus {
+  top: 1rem;
+}

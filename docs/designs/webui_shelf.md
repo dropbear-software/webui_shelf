@@ -116,7 +116,7 @@ Applications integrating `package:microsoft_webui` with `package:shelf` and `she
 *   **Given**: A developer or CI runner with Dart `3.14+` and a locally built `microsoft/webui` checkout (`cargo build --release -p microsoft-webui-cli -p microsoft-webui-ffi`, with no pre-existing `.webui/sdk/`).
 *   **When**:
     1.  They run `dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webui` and copy `pubspec_overrides.yaml.example` to `pubspec_overrides.yaml` (Stage 1 pre-merge setup).
-    2.  They compile `example/app` via `webui build example/app --out example/dist --plugin webui --css style` and run `WEBUI_SHELF_TEST_PROTOCOL=example/dist/protocol.bin dart test`.
+    2.  They build `example/web` via `dart --packages=tool/empty_package_config.json tool/build_example.dart` (compiling `example/dist/protocol.bin` and code-split `example/dist/public/` entries) and run `WEBUI_SHELF_TEST_PROTOCOL=example/dist/protocol.bin dart test`.
     3.  They run `WEBUI_SHELF_TEST_PROTOCOL=example/dist/protocol.bin dart test --run-skipped -t aot`.
 *   **Then**:
     1.  `stage_local_sdk.dart` runs without triggering `hooks_runner`, reads `webuiSdkVersion` from `../webui/dart/lib/src/version.dart`, copies all required platform SDK regular files into `.webui/sdk/`, and writes a schema-1 `sdk.json` with OS-computed lowercase SHA-256 digests.
@@ -943,33 +943,33 @@ All target file paths below are relative to the repository root. Work is partiti
 
 **Phase 5 — Single-Root Runnable Example, Real FFI + Standalone AOT Verification, and Documentation**
 
-#### 32. `example/app/index.html` ([Create])
+#### 32. `example/web/index.html`, `example/web/streaming.ts`, `example/web/index.ts`, `example/web/tsconfig.json`, & `tool/build_example.dart` ([Create])
 
-*   **Type / Scope**: WebUI Document Shell Template
-*   **Rationale**: Exercises authored inline `<script type="module" nonce="{{cspNonce}}">` CSP3 enforcement and `exact` leaf `<route>` definitions compiled by `webui build`.
-*   **Proposed Changes**: Define HTML5 document shell binding `{{title}}` and `{{navTitle}}`, an inline `<script type="module" nonce="{{cspNonce}}">document.documentElement.dataset.hydrated = 'true';</script>` (requiring zero external JS bundler steps), and `<route path="/" component="home-page" exact />`, `<route path="/users/:id" component="user-page" exact />`, and `<route path="/stream" component="stream-page" exact />`.
+*   **Type / Scope**: Canonical WebUI Document Entry, Separate Streaming Coordinator + App Startup Entries, & Build Tool
+*   **Rationale**: Exercises `<base href="/">`, document-root `::view-transition-*` + `prefers-reduced-motion` rules, `<script type="module" async src="/streaming.js" nonce="{{cspNonce}}">` in `<head>`, nested `<route path="/" component="app-shell">` with relative child routes (`""`, `"users/:id"` with `error="route-error"`), a top-level boundary-spanning `<route path="/stream" component="stream-page" exact />`, and parser-deferred `<script type="module" src="/index.js" nonce="{{cspNonce}}">` running `startRuntime()` and `new WebUIRouter().start({ boundaries: routeBoundaries, cache: navigationCache(), excludePaths: ['/stream'], transitions: viewTransitions })`, compiled into `example/dist/protocol.bin` and code-split into `example/dist/public/`.
+*   **Proposed Changes**: Author `example/web/index.html`, `example/web/streaming.ts` (`import '@microsoft/webui-framework/streaming.js';`), `example/web/index.ts`, `example/web/tsconfig.json` (`experimentalDecorators: true`, `useDefineForClassFields: false`), and `tool/build_example.dart` (`webui build example/web --out example/dist/protocol.bin --plugin webui --css style` + `esbuild --splitting --outdir=example/dist/public`).
 
-#### 33. `example/app/home-page.html` ([Create])
+#### 33. `example/web/app-shell/`, `example/web/home-page/`, & `example/web/app-counter/` ([Create])
 
-*   **Type / Scope**: WebUI Route Component Template
-*   **Rationale**: Provides the landing `/` SSR/partial route and embeds `<metric-card>` so `GET /` under `--css style` emits a nonce-stamped `<style>` block.
-*   **Proposed Changes**: Render heading `{{headline}}`, `<metric-card label="{{featuredMetric}}"></metric-card>`, and navigation anchors to `/users/42`, `/stream`, and `/stream/live`.
+*   **Type / Scope**: Light DOM Layout Shell, Home Route Page, & Interactive Client Island
+*   **Rationale**: Provides the shared `<outlet />` navigation shell (`app-shell.html` + `app-shell.css` with `view-transition-name: page-content`), landing `/` SSR/partial route (`home-page.html` embedding `<metric-card>` and `<app-counter>`), and `@observable count` interactive island (`app-counter.{html,css,ts}`).
+*   **Proposed Changes**: Render sole bare `<template>` Light DOM wrappers for `app-shell` and `home-page`, plus Shadow DOM `app-counter` (`AppCounter extends WebUIElement`).
 
-#### 34. `example/app/user-page.html` ([Create])
+#### 34. `example/web/user-page/` & `example/web/route-error/` ([Create])
 
-*   **Type / Scope**: WebUI Parameterized Route Component Template
-*   **Rationale**: Exercises `shelf_router` `:id` parameter extraction, `WebUIDelivery.renderRoute` split shell vs. partial state, and `404` partial `{}` short-circuiting vs. `404` SSR HTML.
-*   **Proposed Changes**: Render user profile fields (`{{userId}}`, `{{userName}}`, `{{userRole}}`) and embed `<metric-card label="{{metricLabel}}"></metric-card>`.
+*   **Type / Scope**: Parameterized Route Component & Error Boundary Templates
+*   **Rationale**: Exercises `shelf_router` `:id` parameter extraction, `WebUIDelivery.renderRoute` split shell vs. partial state, `404` partial `{}` short-circuiting mounting `<route-error>` via `routeBoundaries`, and `404` SSR HTML on direct document navigation.
+*   **Proposed Changes**: Render user profile fields (`{{userId}}`, `{{userName}}`, `{{userRole}}`, `<metric-card label="{{metricLabel}}">`) in `user-page.html` and route error alert (`{{error}}`, `{{path}}`) in `route-error.html`.
 
-#### 35. `example/app/stream-page.html` ([Create])
+#### 35. `example/web/stream-page/stream-page.html` ([Create])
 
 *   **Type / Scope**: WebUI Progressive `<boundary>` Route Component Template
-*   **Rationale**: Exercises both `streamHtml` (`BoundaryMode.finalMode` on `/stream`) and `streamSession` (`BoundaryMode.updatable` + `slot.update` on `/stream/live` via `requestPath: '/stream'`) against real `libwebui_ffi` streaming sessions.
-*   **Proposed Changes**: Declare immediate shell markup plus `<boundary name="summary"><metric-card label="{{label}}"></metric-card></boundary>` and `<boundary name="live-status" key="{{statusKey}}"><metric-card label="{{label}}"></metric-card></boundary>`.
+*   **Rationale**: Exercises both `streamHtml` (`BoundaryMode.finalMode` on `/stream`) and `streamSession` (`BoundaryMode.updatable` + `slot.update` on `/stream/live` via `requestPath: '/stream'`) against real `libwebui_ffi` streaming sessions and the browser streaming coordinator.
+*   **Proposed Changes**: Declare sole bare `<template>` Light DOM markup with `<boundary name="summary"><metric-card label="{{label}}"></metric-card></boundary>` and `<boundary name="live-status" key="{{statusKey}}"><metric-card label="{{label}}"></metric-card></boundary>`.
 
-#### 36. `example/app/metric-card.html` & `example/app/metric-card.css` ([Create])
+#### 36. `example/web/metric-card/metric-card.html` & `example/web/metric-card/metric-card.css` ([Create])
 
-*   **Type / Scope**: WebUI Custom-Element Leaf Component Template & Stylesheet
+*   **Type / Scope**: Scriptless WebUI Shadow DOM Component Template & Stylesheet
 *   **Rationale**: Exercises component `<template>` emission, WebUI-managed `<style nonce="...">` stamping under `--css style` (registered from the sibling `.css` stylesheet), `X-WebUI-Inventory` deduplication on partial navigations, and on-demand `GET /_webui/templates?t=metric-card`.
 *   **Proposed Changes**: Define `<article class="metric-card">{{label}}</article>` in `metric-card.html` paired with `:host` and `.metric-card` rules in `metric-card.css`.
 
@@ -978,7 +978,7 @@ All target file paths below are relative to the repository root. Work is partiti
 *   **Type / Scope**: Runnable Single-Root Example Server (`shelf_io` + `shelf_router` + `shelf.Cascade`)
 *   **Rationale**: Serves as the `pub.dev` Example tab entrypoint and runnable server demonstrating route wiring, middleware ordering, and graceful shutdown.
 *   **Proposed Changes**:
-    *   Parse `--protocol` (default `example/dist/protocol.bin`), `--public` (default `example/dist`), and `--port` (default `8080`, printing `LISTENING:<port>` after bind when `--port=0`); initialize `WebUIRenderer.fromFileSync`, `WebUIDelivery`, and `WebUIStreamLimiter(maxConcurrentStreams: 64)`.
+    *   Parse `--protocol` (default `example/dist/protocol.bin`), `--public` (default `example/dist/public`), `--port` (default `8080`, printing `LISTENING:<port>` after bind), and `--delay-ms` (default `650`); initialize `WebUIRenderer.fromFileSync`, `WebUIDelivery`, and `WebUIStreamLimiter(maxConcurrentStreams: 64)`.
     *   Define shared `htmlShellState(Request request)` binding `'cspNonce': webuiCspNonceOf(request) ?? ''` and `'navTitle': 'webui_shelf'`.
     *   Configure `Router(notFoundHandler: Cascade(statusCodes: const <int>[404]).add(createWebUIStaticHandler(publicDir)).add((req) => delivery.renderRoute(req, requestPath: '/', statusCode: 404, htmlShellState: () => htmlShellState(req), partialState: () => {'title': 'Not Found', 'headline': '404 Not Found', 'featuredMetric': 'Missing'})).handler)`:
         *   Mount `router.all('/_webui/templates', delivery.templatesHandler)`.
@@ -993,9 +993,9 @@ All target file paths below are relative to the repository root. Work is partiti
 *   **Type / Scope**: Real FFI `shelf_io` Integration & `@Tags(['aot'])` Standalone Binary Test Suite
 *   **Rationale**: Verifies real `libwebui_ffi` wire payloads across HTML SSR, partial JSON diffs, `/_webui/templates`, CSP nonces, progressive streaming, and standalone `dart build cli` consumer compilation.
 *   **Proposed Changes**:
-    *   Locate compiled `protocol.bin` from `WEBUI_SHELF_TEST_PROTOCOL` or compile `example/app` into a temp directory via `webui build example/app --out <tempDist> --plugin webui --css style` (`WEBUI_CLI` or `webui` on `PATH`, failing with an error message naming `WEBUI_SHELF_TEST_PROTOCOL` and `WEBUI_CLI` if neither is available).
+    *   Locate compiled `protocol.bin` from `WEBUI_SHELF_TEST_PROTOCOL` or compile `example/web` into a temp directory via `webui build example/web --out <tempDist> --plugin webui --css style` (`WEBUI_CLI` or `webui` on `PATH`, failing with an error message naming `WEBUI_SHELF_TEST_PROTOCOL` and `WEBUI_CLI` if neither is available).
     *   Start the `example/main.dart` Shelf pipeline on `127.0.0.1:0` with a real `WebUIRenderer` and assert:
-        1.  `GET /` (`Accept: text/html`) returns `200` HTML containing stamped CSP nonces matching the `Content-Security-Policy` response header across `#webui-data`, `<style>`, and the authored inline `<script type="module">`, and `HEAD /` preserves `GET /`'s exact `Content-Length` with an empty body.
+        1.  `GET /` (`Accept: text/html`) returns `200` HTML containing stamped CSP nonces matching the `Content-Security-Policy` response header across `<meta name="webui-nonce">`, `<style>`, `/streaming.js`, and `/index.js`, and `HEAD /` preserves `GET /`'s exact `Content-Length` with an empty body.
         2.  `GET /users/42` (`Accept: application/json`, `X-WebUI-Inventory: 00`) returns valid WebUI `PartialResponse` JSON (`state`, `templates`, `componentStyles`, `inventory`, `path`, `chain`, plus optional `buildId` and `styleInventory`), and repeating with the returned `inventory` hex omits already-known templates.
         3.  `GET /users/999` returns route-specific `404` `{}` on `Accept: application/json` and route-specific `404` SSR HTML on `Accept: text/html` (not overwritten by the generic `notFoundHandler`), while `POST /_webui/templates` returns `405` with `Allow: GET, HEAD`.
         4.  `GET /_webui/templates?t=metric-card&inv=00` returns valid template JSON with `Cache-Control: no-store` and `Vary: X-WebUI-Inventory`.
@@ -1010,8 +1010,8 @@ All target file paths below are relative to the repository root. Work is partiti
 #### 39. `example/README.md` ([Create])
 
 *   **Type / Scope**: Example Walkthrough Documentation
-*   **Rationale**: Provides runnable commands to stage `.webui/sdk`, compile `example/app` with `webui build`, run `example/main.dart`, and inspect SSR, partial JSON, `/_webui/templates`, and streaming responses with `curl`.
-*   **Proposed Changes**: Document staging `.webui/sdk` (`tool/stage_local_sdk.dart ../webui` or release archive extraction), running `webui build example/app --out example/dist --plugin webui --css style`, starting `dart run example/main.dart`, and `curl` commands verifying HTML SSR, `Accept: application/json` + `X-WebUI-Inventory` partial navigation, `/_webui/templates`, progressive streaming (`curl -N`), and `404` `/protocol.bin` blocking.
+*   **Rationale**: Provides runnable commands to stage `.webui/sdk`, build `example/web` via `tool/build_example.dart`, run `example/main.dart`, and inspect SSR, partial JSON, `/_webui/templates`, and streaming responses in a browser or with `curl`.
+*   **Proposed Changes**: Document staging `.webui/sdk` (`tool/stage_local_sdk.dart ../webui` or release archive extraction), running `dart --packages=tool/empty_package_config.json tool/build_example.dart`, starting `dart run example/main.dart`, and `curl` commands verifying HTML SSR, `Accept: application/json` + `X-WebUI-Inventory` partial navigation, `/_webui/templates`, progressive streaming (`curl -N`), and `404` `/protocol.bin` blocking.
 
 #### 40. `README.md` ([Create])
 
@@ -1036,8 +1036,8 @@ All target file paths below are relative to the repository root. Work is partiti
     *   `cp pubspec_overrides.yaml.example pubspec_overrides.yaml` (Stage 1 pre-merge local checkout)
     *   `dart pub get`
 *   **Compilation/Build**:
-    *   `../webui/target/release/webui build example/app --out example/dist --plugin webui --css style` (or `webui` on `PATH`)
-    *   Example smoke check: launch `dart run example/main.dart --port=0`, read `LISTENING:<port>`, assert `200` on `GET /` and `404` on `GET /protocol.bin`, and send `SIGINT`
+    *   `dart --packages=tool/empty_package_config.json tool/build_example.dart`
+    *   Example smoke check: launch `dart run example/main.dart --port=0 --delay-ms=0`, read `LISTENING:<port>`, assert `200` on `GET /` and `404` on `GET /protocol.bin`, and send `SIGINT`
 *   **Static Analysis & Linting**:
     *   `dart format --output=none --set-exit-if-changed .` (must exit `0` with zero diff)
     *   `dart analyze --fatal-infos` (must exit `0` with zero errors, warnings, or infos across `lib/`, `example/`, `tool/`, and `test/`)

@@ -1,0 +1,19 @@
+<template>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="/">webui_shelf</a>
+    <nav aria-label="Primary navigation">
+      <a href="/">Home</a>
+      <a href="/users/42">User 42</a>
+      <a href="/users/999">Missing User (404)</a>
+      <a href="/stream">Stream (Final)</a>
+      <a href="/stream/live">Live Session (Updatable)</a>
+    </nav>
+  </header>
+  <main id="main" class="route-surface" tabindex="-1">
+    <outlet />
+  </main>
+  <footer class="site-footer">
+    HTML first. Native Rust SSR + Dart Shelf HTTP delivery.
+  </footer>
+</template>

@@ -18,17 +18,25 @@ const Map<String, ({String name, String role, String metric})> _users =
 
 /// Builds the example Shelf [Handler] wiring [webuiCspMiddleware],
 /// [WebUIDelivery], [WebUIStreamLimiter], and [createWebUIStaticHandler].
+///
+/// Set [streamStepDelay] to a positive [Duration] (for example 650 ms in the
+/// interactive demo CLI) so progressive `<boundary>` resolutions and live
+/// `slot.update` state transitions are easy to observe in the browser.
 Handler buildExampleHandler({
   required WebUIDelivery delivery,
   required String publicDir,
   WebUIStreamLimiter? streamLimiter,
+  Duration streamStepDelay = Duration.zero,
   bool enableLogging = true,
 }) {
   final limiter = streamLimiter ?? WebUIStreamLimiter(maxConcurrentStreams: 64);
 
+  Future<void> pauseStep() => streamStepDelay <= Duration.zero
+      ? Future<void>.value()
+      : Future<void>.delayed(streamStepDelay);
+
   Map<String, Object?> htmlShellState(Request request) => <String, Object?>{
     'cspNonce': webuiCspNonceOf(request) ?? '',
-    'navTitle': 'webui_shelf',
   };
 
   FutureOr<Response> homeHandler(Request request) => delivery.renderRoute(
@@ -38,6 +46,7 @@ Handler buildExampleHandler({
       'title': 'Home — webui_shelf',
       'headline': 'Microsoft WebUI on Dart Shelf',
       'featuredMetric': '36 µs Native SSR',
+      'count': 1,
     },
   );
 
@@ -81,6 +90,7 @@ Handler buildExampleHandler({
             'statusKey': 'initial',
           }),
           onBoundary: (boundary) async {
+            await pauseStep();
             if (boundary.name == 'summary') {
               return RenderState.fromMap(const <String, Object?>{
                 'label': 'Summary Boundary Ready',
@@ -114,19 +124,28 @@ Handler buildExampleHandler({
                   }),
                 );
                 if (slot != null) {
+                  await pauseStep();
                   await slot.update(
                     RenderState.fromMap(const <String, Object?>{
-                      'label': 'Live Tick 1',
+                      'label': 'Live Tick 1 — Syncing telemetry...',
                     }),
                   );
+                  await pauseStep();
                   await slot.update(
                     RenderState.fromMap(const <String, Object?>{
-                      'label': 'Live Online',
+                      'label': 'Live Tick 2 — Warming cache...',
+                    }),
+                  );
+                  await pauseStep();
+                  await slot.update(
+                    RenderState.fromMap(const <String, Object?>{
+                      'label': 'Live Online — All systems nominal',
                     }),
                   );
                 }
                 await controller.advance();
               } else {
+                await pauseStep();
                 await controller.resumeFinal(
                   RenderState.fromMap(const <String, Object?>{
                     'label': 'Live Summary Ready',
@@ -150,6 +169,7 @@ Handler buildExampleHandler({
             'title': '404 Not Found — webui_shelf',
             'headline': '404 Page Not Found',
             'featuredMetric': 'Missing Route',
+            'count': 0,
           },
         ),
       )
@@ -184,18 +204,21 @@ Future<void> main(List<String> args) async {
   if (!protocolFile.existsSync()) {
     stderr.writeln(
       'Compiled protocol.bin not found at ${options.protocolPath}.\n'
-      'Compile example/app first:\n'
-      '  webui build example/app --out example/dist --plugin webui --css style',
+      'Build the example assets first:\n'
+      '  dart --packages=tool/empty_package_config.json tool/build_example.dart',
     );
     exitCode = 1;
     return;
   }
 
+  final publicDir = Directory(options.publicDir)..createSync(recursive: true);
+
   final renderer = WebUIRenderer.fromFileSync(options.protocolPath);
   final delivery = WebUIDelivery(renderer);
   final handler = buildExampleHandler(
     delivery: delivery,
-    publicDir: options.publicDir,
+    publicDir: publicDir.path,
+    streamStepDelay: Duration(milliseconds: options.delayMs),
   );
 
   final server = await shelf_io.serve(
@@ -240,24 +263,28 @@ final class _CliOptions {
     required this.protocolPath,
     required this.publicDir,
     required this.port,
+    required this.delayMs,
   });
 
   final String protocolPath;
   final String publicDir;
   final int port;
+  final int delayMs;
 }
 
 _CliOptions? _parseCliOptions(List<String> args) {
   var protocolPath = 'example/dist/protocol.bin';
-  var publicDir = 'example/dist';
+  var publicDir = 'example/dist/public';
   var port = 8080;
+  var delayMs = 650;
 
   for (var i = 0; i < args.length; i++) {
     final arg = args[i];
     if (arg == '--help' || arg == '-h') {
       stdout.writeln(
         'Usage: dart run example/main.dart '
-        '[--protocol <path>] [--public <dir>] [--port <port>]',
+        '[--protocol <path>] [--public <dir>] [--port <port>] '
+        '[--delay-ms <ms>]',
       );
       return null;
     } else if (arg == '--protocol' && i + 1 < args.length) {
@@ -284,6 +311,22 @@ _CliOptions? _parseCliOptions(List<String> args) {
         return null;
       }
       port = parsed;
+    } else if (arg == '--delay-ms' && i + 1 < args.length) {
+      final parsed = int.tryParse(args[++i]);
+      if (parsed == null || parsed < 0) {
+        stderr.writeln('Invalid --delay-ms value.');
+        exitCode = 2;
+        return null;
+      }
+      delayMs = parsed;
+    } else if (arg.startsWith('--delay-ms=')) {
+      final parsed = int.tryParse(arg.substring('--delay-ms='.length));
+      if (parsed == null || parsed < 0) {
+        stderr.writeln('Invalid --delay-ms value.');
+        exitCode = 2;
+        return null;
+      }
+      delayMs = parsed;
     } else {
       stderr.writeln('Unknown argument: $arg');
       exitCode = 2;
@@ -295,5 +338,6 @@ _CliOptions? _parseCliOptions(List<String> args) {
     protocolPath: protocolPath,
     publicDir: publicDir,
     port: port,
+    delayMs: delayMs,
   );
 }

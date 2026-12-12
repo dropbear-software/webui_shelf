@@ -1,0 +1,16 @@
+<template>
+  <h1>{{headline}}</h1>
+  <p class="intro">
+    Server-rendered HTML, partial JSON route diffs, CSP3 nonces, and progressive
+    streaming boundaries powered by <code>package:webui_shelf</code>.
+  </p>
+  <metric-card label="{{featuredMetric}}"></metric-card>
+  <section class="card" aria-labelledby="counter-heading">
+    <h2 id="counter-heading">Interactive client island</h2>
+    <p>Hydrated from server state without re-rendering surrounding static HTML.</p>
+    <app-counter></app-counter>
+    <noscript>
+      <p>JavaScript is disabled. Server-rendered pages remain readable.</p>
+    </noscript>
+  </section>
+</template>

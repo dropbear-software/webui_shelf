@@ -1,0 +1,12 @@
+:host {
+  display: block;
+  margin-block: 0.75rem;
+  padding: 0.9rem 1.15rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border, #d5dbea);
+  background: var(--surface, #ffffff);
+}
+
+.metric-card {
+  font-weight: 600;
+}

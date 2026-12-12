@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base href="/">
+  <title>{{title}}</title>
+  <link rel="stylesheet" href="/transitions.css">
+  <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
+</head>
+<body>
+  <route path="/" component="app-shell">
+    <route path="" component="home-page" exact />
+    <route path="users/:id" component="user-page" error="route-error" exact />
+  </route>
+  <route path="/stream" component="stream-page" exact />
+  <script type="module" src="/index.js" nonce="{{cspNonce}}"></script>
+</body>
+</html>
