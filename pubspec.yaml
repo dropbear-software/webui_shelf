@@ -26,7 +26,7 @@ dependencies:
     git:
       url: https://github.com/microsoft/webui.git
       path: dart
-      ref: main
+      ref: 93a47a8e2abb44c149c0ef7d64f60230b5816002
   mime: ^2.0.0
   path: ^1.9.1
   shelf: ^1.4.2

@@ -403,22 +403,6 @@ void main() {
         '    path: $repoRootJson\n',
       );
 
-      // Propagate Stage 1 local pubspec_overrides.yaml when active.
-      final repoOverrides = File(p.join(repoRoot, 'pubspec_overrides.yaml'));
-      if (repoOverrides.existsSync()) {
-        final siblingWebuiDart = p.normalize(
-          p.join(repoRoot, '..', 'webui', 'dart'),
-        );
-        if (Directory(siblingWebuiDart).existsSync()) {
-          File(p.join(tempConsumer.path, 'pubspec_overrides.yaml'))
-              .writeAsStringSync(
-                'dependency_overrides:\n'
-                '  microsoft_webui:\n'
-                '    path: ${jsonEncode(siblingWebuiDart)}\n',
-              );
-        }
-      }
-
       File(p.join(tempConsumer.path, 'bin', 'server.dart'))
         ..parent.createSync(recursive: true)
         ..writeAsStringSync('''

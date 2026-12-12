@@ -40,7 +40,6 @@ From the repository root:
 - **Or from a locally built sibling `../webui` checkout (`cargo build --release -p microsoft-webui-cli -p microsoft-webui-ffi`):**
   ```sh
   dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webui
-  cp pubspec_overrides.yaml.example pubspec_overrides.yaml
   ```
 
 Resolve Dart dependencies:

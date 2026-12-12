@@ -1,6 +1,0 @@
-# Stage 1 local development override (pre-merge of microsoft/webui#747).
-# Copy this file to `pubspec_overrides.yaml` (gitignored) when developing
-# against a sibling `../webui` checkout.
-dependency_overrides:
-  microsoft_webui:
-    path: ../webui/dart

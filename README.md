@@ -43,16 +43,22 @@ stage `.webui/sdk/` cross-platform without triggering `hooks_runner`:
 dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webui
 ```
 
-### 2. Dependency Lifecycle
+### 2. Add `webui_shelf`
 
-- **Stage 1 (Local pre-merge development against `microsoft/webui#747`):**
-  Copy `pubspec_overrides.yaml.example` to `pubspec_overrides.yaml` (`gitignored`)
-  and run `dart pub get`.
-- **Stage 2 (Git dependency once merged on `microsoft/webui`):**
+- **Git dependency (pre-`pub.dev` release):**
   Depend on `webui_shelf` via a single `git:` block in your application's
-  `pubspec.yaml` (no duplicate `microsoft_webui` entry or consumer
-  `dependency_overrides` needed).
-- **Stage 3 (`pub.dev` release):**
+  `pubspec.yaml` (`package:microsoft_webui` resolves transitively from upstream
+  `microsoft/webui` with zero `dependency_overrides` or duplicate `microsoft_webui`
+  entries needed):
+  ```yaml
+  dependencies:
+    shelf: ^1.4.2
+    webui_shelf:
+      git:
+        url: https://github.com/dropbear-software/webui_shelf.git
+        ref: main
+  ```
+- **Once published to `pub.dev`:**
   ```yaml
   dependencies:
     shelf: ^1.4.2
