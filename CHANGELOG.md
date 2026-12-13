@@ -20,3 +20,6 @@
 - Added `isImmutableWebUIAsset` and `package:webui_shelf/io.dart`
   (`createWebUIStaticHandler`) for server-artifact containment and immutable vs.
   revalidating static asset headers.
+- Bundled four AI agent skills under `skills/` (`webui-shelf-setup`,
+  `webui-shelf-ui-authoring`, `webui-shelf-routing-and-csp`, and
+  `webui-shelf-streaming`), validated in CI with `package:skills_lint`.

@@ -65,6 +65,25 @@ dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webu
     webui_shelf: ^0.1.0
   ```
 
+### 3. Install Bundled AI Agent Skills (Optional)
+
+`package:webui_shelf` ships four modular [Agent Skills](https://dart.dev/ai/package-skills)
+under `skills/` so coding agents (Antigravity, Gemini CLI, Claude Code, Cursor,
+Codex, Copilot) know canonical Microsoft WebUI HTML-first authoring, offline
+`webui reference --path` lookup, CSP3 nonces, and Shelf streaming invariants out
+of the box:
+
+```sh
+dart run skills@ get -p webui_shelf --all
+```
+
+*(Or install directly from Git via `dart run skills@ add https://github.com/dropbear-software/webui_shelf.git --all`.)*
+
+- **`webui-shelf-setup`** — Project layout, offline `.webui/sdk` setup, two-step `webui build` + code-split browser bundling, `dart build cli` AOT binaries, and multi-isolate `shared: true` scaling.
+- **`webui-shelf-ui-authoring`** — Canonical WebUI `.html` / `.css` / `.ts` rules, `webui reference --path` offline reference loading, scriptless vs. `WebUIElement` islands, Light vs. Shadow DOM, and `webui --format json build` diagnostics.
+- **`webui-shelf-routing-and-csp`** — Per-route `WebUIDelivery`, `shelf_router` `HEAD`-before-`GET`, `Cascade(statusCodes: const [404])`, partial JSON navigation, `webuiCspMiddleware`, and `createWebUIStaticHandler`.
+- **`webui-shelf-streaming`** — Tier 1 `streamHtml` and Tier 2 `streamSession` (`slot.update`), top-level boundary-spanning route rules, `WebUIRouter` `excludePaths`, `WebUIStreamLimiter`, and `WebUIStreamDiagnostic`.
+
 ## Quick Start (`shelf_router` + `shelf_io`)
 
 Application routers retain full ownership of URL matching, `:param` extraction,
