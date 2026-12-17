@@ -194,9 +194,13 @@ startStreaming({
   spans: streamingSpans,
   styles: streamingStyles,
   staticHosts: streamingStaticHosts(() =>
-    import('@microsoft/webui-framework/static-hosts.js').then((m) =>
-      m.staticHosts(),
-    ),
+    Promise.all([
+      import('@microsoft/webui-framework/styles/style.js'),
+      import('@microsoft/webui-framework/static-hosts.js'),
+    ]).then(([{ inlineStyles }, { staticHosts }]) => {
+      inlineStyles();
+      staticHosts();
+    }),
   ),
 });
 ```
@@ -215,12 +219,15 @@ import {
 
 startRuntime({ styles: inlineStyles, staticHosts });
 
-new WebUIRouter().start({
-  boundaries: routeBoundaries,
-  cache: navigationCache(),
-  excludePaths: ['/stream', '/stream/live', '/stream/defer'],
-  transitions: viewTransitions,
-});
+const EXCLUDE_PATHS = ['/stream', '/stream/live', '/stream/defer'];
+if (!document.querySelector('meta[name="webui-streaming"][content="1"]')) {
+  new WebUIRouter().start({
+    boundaries: routeBoundaries,
+    cache: navigationCache(),
+    excludePaths: EXCLUDE_PATHS,
+    transitions: viewTransitions,
+  });
+}
 ```
 
 ## CSP3 Nonce Middleware (`webuiCspMiddleware`)

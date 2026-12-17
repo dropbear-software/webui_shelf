@@ -116,9 +116,13 @@ startStreaming({
   spans: streamingSpans,
   styles: streamingStyles,
   staticHosts: streamingStaticHosts(() =>
-    import('@microsoft/webui-framework/static-hosts.js').then((m) =>
-      m.staticHosts(),
-    ),
+    Promise.all([
+      import('@microsoft/webui-framework/styles/style.js'),
+      import('@microsoft/webui-framework/static-hosts.js'),
+    ]).then(([{ inlineStyles }, { staticHosts }]) => {
+      inlineStyles();
+      staticHosts();
+    }),
   ),
 });
 ```
@@ -144,13 +148,25 @@ startRuntime({
   staticHosts,
 });
 
-const router = new WebUIRouter();
-router.start({
-  boundaries: routeBoundaries,
-  cache: navigationCache(),
-  excludePaths: ['/stream', '/stream/live', '/stream/defer'],
-  transitions: viewTransitions,
-});
+const EXCLUDE_PATHS = ['/stream', '/stream/live', '/stream/defer'];
+const isStreamingOrExcluded =
+  document.querySelector('meta[name="webui-streaming"][content="1"]') !==
+    null ||
+  EXCLUDE_PATHS.some(
+    (path) =>
+      window.location.pathname === path ||
+      window.location.pathname.startsWith(`${path}/`),
+  );
+
+if (!isStreamingOrExcluded) {
+  const router = new WebUIRouter();
+  router.start({
+    boundaries: routeBoundaries,
+    cache: navigationCache(),
+    excludePaths: EXCLUDE_PATHS,
+    transitions: viewTransitions,
+  });
+}
 ```
 
 ### Canonical Interactive Island (`WebUIElement`)

@@ -36,8 +36,8 @@ description: >-
 2. **Use disjoint top-level retained-state keys across out-of-order boundaries:**
    - `session.start(initialState)` freezes initial retained state, and every `session.resume(id, state)` overlays its supplied top-level keys onto retained state (preserving omitted top-level keys), while `session.update(id, patch)` renders independently without mutating retained state.
    - Give concurrent deferred boundaries and `*Current` boundaries disjoint top-level keys (`fastCache`, `slowReport`, `shellSummary`) rather than sharing generic keys. For live `session.update` patches on entry-document boundaries, bind reactive `@observable` properties on a hydrated `WebUIElement` inside the boundary.
-3. **Exclude all streaming paths from `WebUIRouter` partial interception:**
-   - Configure `excludePaths: ['/stream', '/stream/live', '/stream/defer']` in `router.start(...)` so link clicks perform direct streaming HTML navigations instead of partial JSON fetches.
+3. **Exclude all streaming paths from `WebUIRouter` partial interception (both inbound and outbound):**
+   - Configure `excludePaths: ['/stream', '/stream/live', '/stream/defer']` in `router.start(...)` so link clicks *to* streaming pages perform direct streaming HTML navigations instead of partial JSON fetches, and skip calling `router.start(...)` on streamed/excluded documents (`document.querySelector('meta[name="webui-streaming"][content="1"]') !== null`) so outbound link clicks *from* streamed pages back to `/` or `/users/:id` also perform full document navigations instead of mounting partial routes beneath the streamed DOM.
    - When multiple Shelf URLs (such as `/stream` and `/stream/live`) render the same compiled `<route path="/stream" component="stream-page" exact />`, pass `requestPath: '/stream'` to `delivery.streamHtml`.
 4. **Configure `startStreaming(options?)` in `<head>` with `<script type="module" async>`:**
    - Author `web/streaming.ts` using `@microsoft/webui-framework/streaming-runtime.js`, bundle it with `esbuild --splitting` alongside `web/index.ts`, and load it in `<head>` with `async`:
@@ -55,9 +55,14 @@ description: >-
        spans: streamingSpans, // Required when <boundary> lives inside component templates
        styles: streamingStyles, // Required for --css style builds
        staticHosts: streamingStaticHosts(() =>
-         import('@microsoft/webui-framework/static-hosts.js').then((m) =>
-           m.staticHosts(),
-         ),
+         Promise.all([
+           import('@microsoft/webui-framework/styles/style.js'),
+           import('@microsoft/webui-framework/static-hosts.js'),
+         ]).then(([{ inlineStyles }, { staticHosts }]) => {
+           // Install the build's CSS engine before defining styled Shadow DOM static hosts
+           inlineStyles();
+           staticHosts();
+         }),
        ),
      });
      ```
