@@ -1,43 +1,47 @@
 # `package:webui_shelf` Runnable Example
 
-This directory contains a canonical Microsoft WebUI frontend (`example/web/`)
-and a `package:shelf` + `shelf_router` server (`example/main.dart`) rendering
-compiled `protocol.bin` templates over `libwebui_ffi`:
+This directory contains a standalone Microsoft WebUI `v3.6.0` frontend
+(`example/web/`, resolved from the public npm registry) and a `package:shelf` +
+`shelf_router` server (`example/main.dart`) rendering compiled `protocol.bin`
+templates over `libwebui_ffi`:
 
-- **Nested `<route>` + `<outlet />` layout (`web/app-shell/`) & top-level
-  streaming span (`web/stream-page/`):** Light DOM shell (`app-shell.html` +
-  `app-shell.css`) wrapping buffered/partial child pages (`home-page`,
-  `user-page`, `route-error`) with CSS view transitions honoring
-  `prefers-reduced-motion`, paired with a top-level boundary-spanning
-  `<route path="/stream" component="stream-page" exact />` for progressive
-  streaming sessions.
+- **Nested `<route>` + `<outlet />` layout (`web/app-shell/`), component-scoped
+  streaming (`web/stream-page/`), and entry-document out-of-order DPU streaming
+  (`web/index.html`):** Light DOM shell (`app-shell.html` + `app-shell.css`)
+  wrapping buffered/partial child pages (`home-page`, `user-page`,
+  `route-error`) with CSS view transitions honoring `prefers-reduced-motion`,
+  paired with `<route path="/stream" component="stream-page" exact />`
+  (in-order component-scoped streaming on `/stream` and `/stream/live`) and an
+  entry-document `<if condition="deferStream">` view (`/stream/defer`) with five
+  `<boundary>` slots and `<fallback>` skeletons.
 - **Scriptless vs. authored components:** `app-shell`, `home-page`, `user-page`,
   `route-error`, `stream-page`, and `metric-card` are scriptless (`.html` +
-  `.css`); only `app-counter` defines a `.ts` module for `@observable count` and
-  `@click`.
-- **Router capabilities (`web/index.ts`):** Configures `boundaries:
-  routeBoundaries` (mounting `<route-error>` when soft-navigating to `/users/999`),
-  `cache: navigationCache()`, `transitions: viewTransitions`, and
-  `excludePaths: ['/stream']` so clicking `/stream` or `/stream/live` performs a
-  direct progressive HTML stream without a wasted partial JSON probe.
-- **Separate early streaming coordinator vs. app startup (`web/streaming.ts` &
-  `web/index.ts`):** Bundled with code splitting into `example/dist/public/` so
-  `<script type="module" async src="/streaming.js">` installs the progressive
-  `<boundary>` coordinator in `<head>` while `<script type="module" src="/index.js">`
-  runs `startRuntime()` and `new WebUIRouter().start(...)` after `<body>`,
-  sharing a single `@microsoft/webui-framework` chunk, while server-only
+  `.css`); `app-counter` (`@observable count` + `@click`) and `telemetry-feed`
+  (`@observable reading` for live streamed `session.update` pushes) define
+  `WebUIElement` `.ts` modules.
+- **Opt-in `v3.6.0` browser runtime & coordinator (`web/index.ts`,
+  `web/streaming.ts`, & `web/islands.ts`):** Bundled with `esbuild --splitting`
+  into `example/dist/public/` and gated via `<if condition="streaming">` in
+  `web/index.html`: buffered SPA routes (`/`, `/users/:id`) load only
+  `<script type="module" src="/index.js">` (`startRuntime` + `WebUIRouter` with
+  `excludePaths: ['/stream']`), while streamed routes (`/stream`, `/stream/live`,
+  `/stream/defer`) load `<script type="module" async src="/streaming.js">` in
+  `<head>` (`startStreaming`, installing `inlineStyles()` before `staticHosts()`
+  inside `streamingStaticHosts(...)`) and `<script type="module" src="/islands.js">`
+  after `<body>` (`startRuntime` + interactive islands without `WebUIRouter`) —
+  sharing one `@microsoft/webui-framework` module graph while server-only
   `example/dist/protocol.bin` stays outside `example/dist/public/`.
 
-## 1. Stage the Native WebUI SDK (`.webui/sdk`)
+## 1. Stage the Native WebUI SDK (`.webui/sdk` `3.6.0`)
 
 From the repository root:
 
-- **Using a release SDK archive:**
+- **Using the `v3.6.0` release SDK archive:**
   ```sh
-  mkdir -p .webui/sdk
-  tar -xzmf webui-sdk-<version>-<os>-<arch>.tar.gz -C .webui/sdk
+  rm -rf .webui/sdk && mkdir -p .webui/sdk
+  tar -xzmf webui-sdk-3.6.0-<os>-<arch>.tar.gz -C .webui/sdk
   ```
-- **Or from a locally built sibling `../webui` checkout (`cargo build --release -p microsoft-webui-cli -p microsoft-webui-ffi`):**
+- **Or from a locally built `../webui` checkout (`cargo build --release -p microsoft-webui-cli -p microsoft-webui-ffi`):**
   ```sh
   dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webui
   ```
@@ -48,9 +52,15 @@ Resolve Dart dependencies:
 dart pub get
 ```
 
-## 2. Build `example/dist/protocol.bin` and `example/dist/public/`
+## 2. Install Frontend Packages & Build `example/dist/`
+
+Install `@microsoft/webui@3.6.0`, `@microsoft/webui-framework@3.6.0`,
+`@microsoft/webui-delivery@3.6.0`, `esbuild`, and `typescript` in
+`example/web/`, then run `tool/build_example.dart` (`webui build`,
+`tsc --noEmit`, and `esbuild --splitting`):
 
 ```sh
+npm install --prefix example/web
 dart --packages=tool/empty_package_config.json tool/build_example.dart
 ```
 
@@ -67,11 +77,17 @@ Open `http://127.0.0.1:8080/` in a browser:
 - **User 42 (`/users/42`) & Missing User (`/users/999`):** Soft client-router
   partial navigation (`Accept: application/json` + `X-WebUI-Inventory`) keeping
   `<app-shell>` mounted.
-- **Stream (`/stream`):** Flushes `<app-shell>` immediately and streams each
-  `BoundaryMode.finalMode` `<boundary>` slot as it resolves.
-- **Live Session (`/stream/live`):** Commits an updatable `<boundary>`
-  (`"Connecting..."`) and pushes live `slot.update(...)` state patches
-  (`"Live Tick 1..."` → `"Live Tick 2..."` → `"Live Online..."`) in real time.
+- **Stream (`/stream`):** Component-scoped in-order streaming via
+  `BoundaryResolution.inline`.
+- **Live Session (`/stream/live`):** Component-scoped live updates via
+  `BoundaryResolution.updatable` (`"Connecting..."` → `"Live Tick 1..."` →
+  `"Live Tick 2..."` → `"Live Online..."`).
+- **Out-of-Order (`/stream/defer`):** Flushes entry-document `<fallback>`
+  skeletons immediately, resolves `fast-cache` (`BoundaryResolution.inline`) and
+  `shell-summary` (`BoundaryResolution.inlineCurrent`) at the cursor, patches
+  `live-cpu` and `live-mem` (`BoundaryResolution.updatable`) ahead of
+  `slow-report` (`BoundaryResolution.defer`) via `<template for="wb...">`, and
+  multiplexes concurrent live CPU and memory updates.
 
 *(Pass `--delay-ms=0` to disable the 650 ms visual demo delay between streaming
 steps.)*
@@ -93,10 +109,11 @@ steps.)*
   ```sh
   curl -i "http://127.0.0.1:8080/_webui/templates?t=metric-card&inv=00"
   ```
-- **Progressive `<boundary>` HTML streaming (`streamHtml` and live `streamSession`):**
+- **Progressive `<boundary>` HTML streaming (in-order, live, and out-of-order DPU):**
   ```sh
   curl -i -N http://127.0.0.1:8080/stream
   curl -i -N http://127.0.0.1:8080/stream/live
+  curl -i -N http://127.0.0.1:8080/stream/defer
   ```
 - **Server-artifact blocking (`404 Not Found`):**
   ```sh

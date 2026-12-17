@@ -7,3 +7,4 @@ pubspec.lock
 pubspec_overrides.yaml
 example/dist/
 example/.webui/
+example/web/node_modules/

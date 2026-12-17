@@ -6,7 +6,7 @@ typedef WebUIStreamDiagnosticCallback = void Function(
   WebUIStreamDiagnostic diagnostic,
 );
 
-/// Post-header streaming outcome emitted by `streamHtml` or `streamSession`.
+/// Post-header streaming outcome emitted by `WebUIDelivery.streamHtml`.
 ///
 /// Standard Shelf response middleware observes `HTTP 200 OK` immediately when a
 /// streaming response returns, before deferred `<boundary>` rendering begins.
@@ -50,7 +50,8 @@ final class WebUIBoundaryFallbackDiagnostic extends WebUIStreamDiagnostic {
   final StackTrace stackTrace;
 }
 
-/// Indicates that an updatable `<boundary>` exceeded WebUI's per-session
+/// Indicates that an updatable `<boundary>` (`BoundaryResolution.updatable` or
+/// `BoundaryResolution.updatableCurrent`) exceeded WebUI's per-session
 /// updatable limit ([cap], `128`) and was automatically committed in final mode.
 final class WebUIUpdatableCapDowngradedDiagnostic
     extends WebUIStreamDiagnostic {

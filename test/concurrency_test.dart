@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
+import 'package:webui_shelf/src/delivery.dart'
+    show createWebUIDeliveryForTesting;
 import 'package:webui_shelf/webui_shelf.dart';
 
 import 'support/fake_renderer.dart';
@@ -27,7 +29,10 @@ void main() {
       'sheds burst streaming requests beyond maxConcurrentStreams with 503',
       () async {
         final renderer = FakeWebUIRenderer();
-        final delivery = WebUIDelivery(renderer);
+        final delivery = createWebUIDeliveryForTesting(
+          renderer,
+          sessionOpener: renderer.sessionOpener,
+        );
         final limiter = WebUIStreamLimiter(
           maxConcurrentStreams: 8,
           retryAfterSeconds: 3,
@@ -41,9 +46,9 @@ void main() {
                 req,
                 onBoundary: (_) async {
                   await gate.future;
-                  return RenderState.fromMap(const <String, Object?>{
-                    'ok': true,
-                  });
+                  return BoundaryResolution.inline(
+                    RenderState.fromMap(const <String, Object?>{'ok': true}),
+                  );
                 },
               ),
             );
@@ -114,9 +119,95 @@ void main() {
       },
     );
 
+    test('holds permit across deferred out-of-order and concurrent updatable streams until terminal completion', () async {
+      final renderer = FakeWebUIRenderer(
+        boundaries: const <BoundaryDescriptor>[
+          BoundaryDescriptor(
+            instanceId: 1,
+            declarationId: 0,
+            owner: 'index.html',
+            name: 'slow-report',
+            key: NoBoundaryKey(),
+            deferrable: true,
+          ),
+          BoundaryDescriptor(
+            instanceId: 2,
+            declarationId: 1,
+            owner: 'index.html',
+            name: 'live-cpu',
+            key: NoBoundaryKey(),
+            deferrable: true,
+          ),
+        ],
+      );
+      final delivery = createWebUIDeliveryForTesting(
+        renderer,
+        sessionOpener: renderer.sessionOpener,
+      );
+      final limiter = WebUIStreamLimiter(maxConcurrentStreams: 1);
+
+      final slowCompleter = Completer<RenderState>();
+      final liveUpdatesController = StreamController<RenderState>();
+
+      final handler = const Pipeline()
+          .addMiddleware(limiter.middleware)
+          .addHandler(
+            (req) => delivery.streamHtml(
+              req,
+              onBoundary: (boundary) {
+                if (boundary.name == 'slow-report') {
+                  return BoundaryResolution.defer(slowCompleter.future);
+                }
+                return BoundaryResolution.updatable(
+                  RenderState.fromMap(const <String, Object?>{'cpu': 10}),
+                  updates: liveUpdatesController.stream,
+                );
+              },
+            ),
+          );
+
+      final response = await handler(
+        Request('GET', Uri.parse('http://localhost/stream/defer')),
+      );
+      expect(response.statusCode, equals(200));
+      expect(limiter.activeStreams, equals(1));
+
+      // Second concurrent request is shed while Phase 2 is active.
+      final bodyFuture = response.readAsString();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final shedRes = await handler(
+        Request('GET', Uri.parse('http://localhost/stream/defer')),
+      );
+      expect(shedRes.statusCode, equals(503));
+      expect(limiter.activeStreams, equals(1));
+
+      // Deferred report finishes, but live updates stream is still open -> permit still held!
+      slowCompleter.complete(
+        RenderState.fromMap(const <String, Object?>{'report': 'ready'}),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(limiter.activeStreams, equals(1));
+
+      // Emit one live update and close updates stream -> stream completes and releases permit!
+      liveUpdatesController.add(
+        RenderState.fromMap(const <String, Object?>{'cpu': 45}),
+      );
+      await liveUpdatesController.close();
+      final html = await bodyFuture;
+
+      expect(html, contains('"report":"ready"'));
+      expect(html, contains('"cpu":45'));
+      expect(html, contains('<!-- [99,4,0,{}] -->'));
+      expect(limiter.activeStreams, equals(0));
+      expect(renderer.activeOpenSessions, equals(0));
+    });
+
     test('passes buffered 200 OK responses, HEAD, 404, and thrown errors through releasing slots immediately', () async {
       final renderer = FakeWebUIRenderer();
-      final delivery = WebUIDelivery(renderer);
+      final delivery = createWebUIDeliveryForTesting(
+        renderer,
+        sessionOpener: renderer.sessionOpener,
+      );
       final limiter = WebUIStreamLimiter(maxConcurrentStreams: 2);
 
       final bufferedHandler = const Pipeline()
@@ -170,7 +261,10 @@ void main() {
 
     test('reclaims unsubscribed reservation after expiry and fails closed on late listen', () async {
       final renderer = FakeWebUIRenderer();
-      final delivery = WebUIDelivery(renderer);
+      final delivery = createWebUIDeliveryForTesting(
+        renderer,
+        sessionOpener: renderer.sessionOpener,
+      );
       final limiter = WebUIStreamLimiter(
         maxConcurrentStreams: 1,
         unsubscribedReservationExpiry: const Duration(milliseconds: 40),
@@ -181,7 +275,8 @@ void main() {
           .addHandler(
             (req) => delivery.streamHtml(
               req,
-              onBoundary: (_) => const RenderState.empty(),
+              onBoundary: (_) =>
+                  const BoundaryResolution.inline(RenderState.empty()),
             ),
           );
 

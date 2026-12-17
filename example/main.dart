@@ -21,7 +21,8 @@ const Map<String, ({String name, String role, String metric})> _users =
 ///
 /// Set [streamStepDelay] to a positive [Duration] (for example 650 ms in the
 /// interactive demo CLI) so progressive `<boundary>` resolutions and live
-/// `slot.update` state transitions are easy to observe in the browser.
+/// [BoundaryResolution.updatable] state transitions are easy to observe in the
+/// browser.
 Handler buildExampleHandler({
   required WebUIDelivery delivery,
   required String publicDir,
@@ -86,76 +87,163 @@ Handler buildExampleHandler({
           request,
           initialState: RenderState.fromMap(<String, Object?>{
             ...htmlShellState(request),
+            'streaming': true,
             'title': 'Streaming — webui_shelf',
             'statusKey': 'initial',
           }),
           onBoundary: (boundary) async {
             await pauseStep();
             if (boundary.name == 'summary') {
-              return RenderState.fromMap(const <String, Object?>{
-                'label': 'Summary Boundary Ready',
-              });
+              return BoundaryResolution.inline(
+                RenderState.fromMap(const <String, Object?>{
+                  'label': 'Summary Boundary Ready',
+                }),
+              );
             }
-            return RenderState.fromMap(const <String, Object?>{
-              'label': 'Final Boundary Complete',
-            });
+            return BoundaryResolution.inline(
+              RenderState.fromMap(const <String, Object?>{
+                'label': 'Final Boundary Complete',
+              }),
+            );
           },
         ),
       );
 
+  Stream<RenderState> liveStatusUpdates() async* {
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'label': 'Live Tick 1 — Syncing telemetry...',
+    });
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'label': 'Live Tick 2 — Warming cache...',
+    });
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'label': 'Live Online — All systems nominal',
+    });
+  }
+
   final streamLiveHandler = const Pipeline()
       .addMiddleware(limiter.middleware)
       .addHandler(
-        (Request request) => delivery.streamSession(
+        (Request request) => delivery.streamHtml(
           request,
           requestPath: '/stream',
           initialState: RenderState.fromMap(<String, Object?>{
             ...htmlShellState(request),
+            'streaming': true,
             'title': 'Live Session — webui_shelf',
             'statusKey': 'live',
           }),
-          drive: (controller) async {
-            while (!controller.isDone && controller.pendingBoundary != null) {
-              final boundary = controller.pendingBoundary!;
-              if (boundary.name == 'live-status') {
-                final slot = await controller.resumeUpdatable(
-                  RenderState.fromMap(const <String, Object?>{
-                    'label': 'Connecting...',
-                  }),
-                );
-                if (slot != null) {
-                  await pauseStep();
-                  await slot.update(
-                    RenderState.fromMap(const <String, Object?>{
-                      'label': 'Live Tick 1 — Syncing telemetry...',
-                    }),
-                  );
-                  await pauseStep();
-                  await slot.update(
-                    RenderState.fromMap(const <String, Object?>{
-                      'label': 'Live Tick 2 — Warming cache...',
-                    }),
-                  );
-                  await pauseStep();
-                  await slot.update(
-                    RenderState.fromMap(const <String, Object?>{
-                      'label': 'Live Online — All systems nominal',
-                    }),
-                  );
-                }
-                await controller.advance();
-              } else {
-                await pauseStep();
-                await controller.resumeFinal(
-                  RenderState.fromMap(const <String, Object?>{
-                    'label': 'Live Summary Ready',
-                  }),
-                );
-              }
+          onBoundary: (boundary) {
+            if (boundary.name == 'live-status') {
+              return BoundaryResolution.updatable(
+                RenderState.fromMap(const <String, Object?>{
+                  'label': 'Connecting...',
+                }),
+                updates: liveStatusUpdates(),
+              );
             }
+            return BoundaryResolution.inline(
+              pauseStep().then(
+                (_) => RenderState.fromMap(const <String, Object?>{
+                  'label': 'Live Summary Ready',
+                }),
+              ),
+            );
           },
         ),
       );
+
+  Stream<RenderState> liveCpuUpdates() async* {
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'reading': 'CPU: 24% (tick 1)',
+    });
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'reading': 'CPU: 19% (nominal)',
+    });
+  }
+
+  Stream<RenderState> liveMemUpdates() async* {
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'reading': 'Memory: 412 MB (tick 1)',
+      'count': 2,
+    });
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'reading': 'Memory: 428 MB (steady)',
+      'count': 3,
+    });
+  }
+
+  final streamDeferHandler = const Pipeline()
+      .addMiddleware(limiter.middleware)
+      .addHandler((Request request) {
+        final liveInitialReady = Completer<void>();
+        var readyCount = 0;
+        void markLiveReady() {
+          readyCount++;
+          if (readyCount >= 2 && !liveInitialReady.isCompleted) {
+            liveInitialReady.complete();
+          }
+        }
+
+        return delivery.streamHtml(
+          request,
+          initialState: RenderState.fromMap(<String, Object?>{
+            ...htmlShellState(request),
+            'streaming': true,
+            'deferStream': true,
+            'title': 'Out-of-Order Stream — webui_shelf',
+            'pageTitle': 'Out-of-Order DPU Boundary Stream',
+            'shellSummary': 'Shell Summary Ready from Retained Initial State',
+          }),
+          onBoundary: (boundary) => switch (boundary.name) {
+            'fast-cache' => BoundaryResolution.inline(
+              RenderState.fromMap(const <String, Object?>{
+                'fastCache': 'Fast Cache Hit — Zero Template Patch Overhead',
+              }),
+            ),
+            'shell-summary' => const BoundaryResolution.inlineCurrent(),
+            'slow-report' => BoundaryResolution.defer(
+              Future<RenderState>(() async {
+                await liveInitialReady.future;
+                await Future<void>.delayed(Duration.zero);
+                await pauseStep();
+                return RenderState.fromMap(const <String, Object?>{
+                  'slowReport': 'Quarterly Analytics Report Complete',
+                });
+              }),
+            ),
+            'live-cpu' => BoundaryResolution.updatable(
+              Future<RenderState>(() async {
+                await pauseStep();
+                markLiveReady();
+                return RenderState.fromMap(const <String, Object?>{
+                  'reading': 'CPU: 31% (connected)',
+                });
+              }),
+              updates: liveCpuUpdates(),
+            ),
+            'live-mem' => BoundaryResolution.updatable(
+              Future<RenderState>(() async {
+                await pauseStep();
+                markLiveReady();
+                return RenderState.fromMap(const <String, Object?>{
+                  'reading': 'Memory: 396 MB (connected)',
+                  'count': 1,
+                });
+              }),
+              updates: liveMemUpdates(),
+            ),
+            _ => const BoundaryResolution.inline(RenderState.empty()),
+          },
+        );
+      });
 
   final notFoundCascade = Cascade(statusCodes: const <int>[404])
       .add(createWebUIStaticHandler(publicDir))
@@ -184,7 +272,8 @@ Handler buildExampleHandler({
     ..head('/users/<id>', userHandler)
     ..get('/users/<id>', userHandler)
     ..all('/stream', streamFinalHandler)
-    ..all('/stream/live', streamLiveHandler);
+    ..all('/stream/live', streamLiveHandler)
+    ..all('/stream/defer', streamDeferHandler);
 
   var pipeline = const Pipeline();
   if (enableLogging) {

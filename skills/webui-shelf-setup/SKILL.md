@@ -2,71 +2,74 @@
 name: webui-shelf-setup
 description: >-
   Use when bootstrapping, configuring, building, testing, or deploying a Dart
-  Shelf application with package:webui_shelf and Microsoft WebUI. Covers
-  project layout, offline .webui/sdk Native Assets setup, compiling
-  protocol.bin with the webui CLI, bundling separate streaming.ts and index.ts
-  browser entries, standalone dart build cli AOT binaries, and multi-isolate
-  shared-port scaling.
+  Shelf application with package:webui_shelf and Microsoft WebUI v3.6.0. Covers
+  project layout, offline .webui/sdk 3.6.0 Native Assets setup, public-npm
+  web/package.json setup, compiling protocol.bin and code-split index.ts,
+  islands.ts, and streaming.ts entries, standalone dart build cli AOT binaries,
+  and multi-isolate shared-port scaling.
 ---
 
 # `package:webui_shelf` Project Setup, Build Pipeline, and Deployment
 
 ## Disambiguation: What Microsoft WebUI Is
 
-- **Microsoft WebUI (`https://github.com/microsoft/webui`)** is an HTML-first web application platform consisting of:
+- **Microsoft WebUI (`https://github.com/microsoft/webui`, `v3.6.0`)** is an HTML-first web application platform consisting of:
   1. A Rust build-time compiler (`webui build`) that compiles `.html` templates and component `.css` files into a compact binary `protocol.bin`.
-  2. A zero-JS-engine Rust C-ABI renderer (`libwebui_ffi`), bound via Dart 3.14+ Native Assets in `package:microsoft_webui` and delivered over HTTP by `package:webui_shelf`.
-  3. Optional, tree-shakeable browser ES modules (`@microsoft/webui-framework` and `@microsoft/webui-delivery`) for client islands, soft partial-JSON routing, and progressive `<boundary>` streaming.
+  2. A zero-JS-engine Rust C-ABI renderer (`libwebui_ffi`), bound via Dart 3.14+ Native Assets in `package:microsoft_webui` (`ref: v3.6.0`) and delivered over HTTP by `package:webui_shelf`.
+  3. Optional, tree-shakeable browser ES modules (`@microsoft/webui-framework@3.6.0` and `@microsoft/webui-delivery@3.6.0` on public npm) for client islands, soft partial-JSON routing, and progressive `<boundary>` HTML streaming (including out-of-order Declarative Partial Updates).
 - **Do not confuse Microsoft WebUI with `webui-dev/webui`** (an unrelated C/JS desktop webview wrapper). Never import desktop webview APIs or spawn a Node.js SSR server at request time.
 
 ## Dependency & Import Rules
 
 - Declare **`webui_shelf` and `shelf`** in the application's `pubspec.yaml` (`environment: sdk: ^3.14.0`). Do **not** declare a duplicate `microsoft_webui` dependency unless calling low-level `WebUIStreamingSession` (`renderer.openStream`) directly.
-- Import `package:webui_shelf/webui_shelf.dart` for pure-Shelf HTTP delivery (`WebUIDelivery`, `WebUIStreamLimiter`, `webuiCspMiddleware`, `webuiCspNonceOf`, `acceptsWebUIPartial`, `isImmutableWebUIAsset`, `WebUIStreamDiagnostic`) and re-exported `microsoft_webui` types (`WebUIRenderer`, `HydrationPlugin`, `RenderState`, `WebUIDocumentInjection`, `BoundaryDescriptor`, `BoundaryKey`, `BoundaryResolver`, `WebUIException`, `webuiSdkVersion`).
+- Import `package:webui_shelf/webui_shelf.dart` for pure-Shelf HTTP delivery (`WebUIDelivery`, `BoundaryResolution` and its six `final class` subtypes, `WebUIBoundaryHandler`, `WebUIBoundaryFallback`, `WebUIStreamLimiter`, `webuiCspMiddleware`, `webuiCspNonceOf`, `acceptsWebUIPartial`, `isImmutableWebUIAsset`, `WebUIStreamDiagnostic`) and re-exported `microsoft_webui` types (`WebUIRenderer`, `HydrationPlugin`, `RenderState`, `WebUIDocumentInjection`, `BoundaryDescriptor` carrying `deferrable`, `BoundaryKey`, `WebUIException`, `webuiSdkVersion`).
 - Import `package:webui_shelf/io.dart` for filesystem static asset delivery (`createWebUIStaticHandler`).
 
 ## Canonical Project Layout
 
-Keep server-only artifacts (`dist/protocol.bin`, `.webui/`) strictly outside the public static directory (`dist/public/`):
+Keep server-only artifacts (`dist/protocol.bin`, `.webui/`) strictly outside the public static directory (`dist/public/`), and commit `web/package-lock.json` while gitignoring `web/node_modules/`:
 
 ```text
 my_app/
 ├── .webui/
-│   └── sdk/                 # Gitignored offline native SDK (sdk.json + libwebui_ffi)
+│   └── sdk/                 # Gitignored offline native SDK 3.6.0 (sdk.json + libwebui_ffi)
 ├── bin/
 │   └── server.dart          # Shelf HTTP entrypoint
 ├── dist/                    # Gitignored build outputs
 │   ├── protocol.bin         # Server-only compiled WebUI protocol (NEVER serve publicly)
 │   └── public/              # Public browser bundles served by createWebUIStaticHandler
 ├── tool/
-│   └── build_frontend.dart  # Runs `webui build` + browser bundler (esbuild/Vite/Rollup)
+│   └── build_frontend.dart  # Runs `webui build`, `tsc --noEmit`, and `esbuild --splitting`
 ├── web/                     # Authored WebUI templates, CSS, and TypeScript islands
+│   ├── package.json         # @microsoft/webui*@3.6.0, esbuild, typescript
+│   ├── package-lock.json    # Committed lockfile (gitignore web/node_modules/ only)
+│   ├── tsconfig.json
 │   ├── index.html
 │   ├── transitions.css
-│   ├── streaming.ts
-│   ├── index.ts
-│   ├── tsconfig.json
+│   ├── streaming.ts         # startStreaming(...) <head> async coordinator (streamed pages)
+│   ├── islands.ts           # startRuntime(...) + islands entry (streamed pages, no router)
+│   ├── index.ts             # startRuntime(...) + WebUIRouter entry (buffered SPA pages)
 │   └── app-shell/
 │       ├── app-shell.html
 │       └── app-shell.css
 └── pubspec.yaml
 ```
 
-Add `.dart_tool/`, `.webui/`, `build/`, and `dist/` to `.gitignore`.
+Add `.dart_tool/`, `.webui/`, `build/`, `dist/`, and `web/node_modules/` to `.gitignore`.
 
-## Offline Native SDK Setup (`.webui/sdk`)
+## Offline Native SDK Setup (`.webui/sdk` `3.6.0`)
 
-`package:microsoft_webui`'s Native Assets build hook (`hook/build.dart`) is **strictly offline** and never downloads binaries over the network.
+`package:microsoft_webui`'s Native Assets build hook (`hook/build.dart`) is **strictly offline** and verifies `.webui/sdk/sdk.json` against `webuiSdkVersion` (`3.6.0`).
 
-1. Match the standalone SDK archive version to `webuiSdkVersion` (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, `win32-x64`, or `win32-arm64`).
-2. Extract into `<workspace_root>/.webui/sdk` using `-m` so archive timestamps are updated:
+1. Download `webui-sdk-3.6.0-<os>-<arch>.tar.gz` (and its `.sha256` checksum) from `https://github.com/microsoft/webui/releases/tag/v3.6.0` (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, `win32-x64`, or `win32-arm64`).
+2. Verify the SHA-256 checksum and extract into `<workspace_root>/.webui/sdk` using `-m` so archive timestamps are updated:
    ```sh
-   mkdir -p .webui/sdk
-   tar -xzmf webui-sdk-<version>-<os>-<arch>.tar.gz -C .webui/sdk
+   rm -rf .webui/sdk && mkdir -p .webui/sdk
+   tar -xzmf webui-sdk-3.6.0-<os>-<arch>.tar.gz -C .webui/sdk
    ```
-3. If the `webui` CLI is installed, validate SDK integrity offline:
+3. Validate SDK integrity offline once `web/` npm dependencies (or global `webui`) are installed:
    ```sh
-   webui sdk check
+   npx --prefix web webui sdk check
    ```
 4. **Custom SDK paths (optional):** `hooks_runner` strips ambient environment variables from build hooks. Configure non-default SDK locations in the application's root `pubspec.yaml` (never pass both `sdk_dir` and `lib_path`):
    ```yaml
@@ -79,22 +82,31 @@ Add `.dart_tool/`, `.webui/`, `build/`, and `dist/` to `.gitignore`.
    ```
 5. **Linux container target rule:** `libwebui_ffi` requires GNU `glibc`. Alpine (`musl`) targets fail closed at build time with a `BuildError`. Use `debian:bookworm-slim` or `gcr.io/distroless/cc-debian12` for Linux containers.
 
-## Two-Step Frontend Build Pipeline
+## Frontend `package.json` & Build Pipeline (`v3.6.0`)
 
-`webui build` compiles HTML templates and component CSS into `dist/protocol.bin`; your application bundler compiles browser `.ts` entries into `dist/public/`.
-
-1. **Compile `protocol.bin` (use `--format json` so build errors emit machine-readable JSON diagnostics):**
-   ```sh
-   webui --format json build web \
-     --out dist/protocol.bin \
-     --plugin webui \
-     --css style \
-     --minify
+1. **Install public-npm `3.6.0` packages in `web/package.json`:**
+   ```json
+   {
+     "name": "my-app-web",
+     "private": true,
+     "type": "module",
+     "devDependencies": {
+       "@microsoft/webui": "3.6.0",
+       "@microsoft/webui-delivery": "3.6.0",
+       "@microsoft/webui-framework": "3.6.0",
+       "esbuild": "0.25.12",
+       "typescript": "^5.8.0"
+     },
+     "allowScripts": {
+       "@microsoft/webui@3.6.0": true,
+       "esbuild@0.25.12": true
+     }
+   }
    ```
-   Inspect compiled routes, components, and boundaries at any time with `webui inspect dist/protocol.bin`.
+   Run `npm install --prefix web` (allowing `@microsoft/webui`'s platform CLI `postinstall` hook).
 
-2. **Bundle split browser entries (`index.ts` and `streaming.ts`) into `dist/public/`:**
-   - Configure `web/tsconfig.json` without deprecated TypeScript 6 `baseUrl` (`"paths"` resolves relative `./` and `../` paths directly) and enable WebUI's decorator semantics:
+2. **Compile `protocol.bin`, typecheck with `tsc --noEmit`, and bundle with `esbuild --splitting`:**
+   - Configure `web/tsconfig.json` with WebUI's decorator semantics (no `"baseUrl"` or `"paths"` stubs needed):
      ```json
      {
        "compilerOptions": {
@@ -111,9 +123,17 @@ Add `.dart_tool/`, `.webui/`, `build/`, and `dist/` to `.gitignore`.
        "include": ["**/*.ts"]
      }
      ```
-   - Bundle with `--splitting` so `streaming.ts` (`<head>` `async` coordinator) and `index.ts` (end-of-`<body>` runtime + router) share a single `@microsoft/webui-framework` module instance:
+   - Run the three build steps (inspecting `dist/protocol.bin` anytime via `npx --prefix web webui inspect dist/protocol.bin`):
      ```sh
-     npx esbuild web/index.ts web/streaming.ts web/transitions.css \
+     npx --prefix web webui --format json build web \
+       --out dist/protocol.bin \
+       --plugin webui \
+       --css style \
+       --minify
+
+     npx --prefix web tsc --noEmit -p web/tsconfig.json
+
+     npx --prefix web esbuild web/index.ts web/islands.ts web/streaming.ts web/transitions.css \
        --bundle \
        --splitting \
        --format=esm \
@@ -122,8 +142,9 @@ Add `.dart_tool/`, `.webui/`, `build/`, and `dist/` to `.gitignore`.
        --tsconfig=web/tsconfig.json \
        --outdir=dist/public
      ```
+   - `--splitting` shares one `@microsoft/webui-framework` module graph across `index.ts`, `islands.ts`, and `streaming.ts` and emits `startStreaming`'s non-Chromium `streaming-dpu-fallback` chunk as a same-origin module in `dist/public/`.
 
-> **Note on running pre-build Dart scripts:** Running `dart run tool/...` inside the app workspace invokes Native Assets build hooks *before* `main()` runs. When writing a pure-stdlib Dart script that stages `.webui/sdk` before the SDK exists, invoke it with an empty package config (`dart --packages=tool/empty_package_config.json tool/stage_sdk.dart` where `empty_package_config.json` contains `{"configVersion": 2, "packages": []}`).
+> **Note on running pre-build Dart scripts:** Running `dart run tool/...` inside the app workspace invokes Native Assets build hooks *before* `main()` runs. When writing a pure-stdlib Dart script that runs before `.webui/sdk` is staged, invoke it with an empty package config (`dart --packages=tool/empty_package_config.json tool/stage_sdk.dart` where `empty_package_config.json` contains `{"configVersion": 2, "packages": []}`).
 
 ## Standalone AOT Compilation & Multi-Isolate Scaling
 

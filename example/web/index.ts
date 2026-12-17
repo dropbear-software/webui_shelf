@@ -1,4 +1,6 @@
 import { startRuntime } from '@microsoft/webui-framework/runtime.js';
+import { staticHosts } from '@microsoft/webui-framework/static-hosts.js';
+import { inlineStyles } from '@microsoft/webui-framework/styles/style.js';
 import {
   WebUIRouter,
   navigationCache,
@@ -7,7 +9,10 @@ import {
 } from '@microsoft/webui-delivery/router.js';
 import './app-counter/app-counter.js';
 
-startRuntime();
+startRuntime({
+  styles: inlineStyles,
+  staticHosts,
+});
 
 const router = new WebUIRouter();
 router.start({

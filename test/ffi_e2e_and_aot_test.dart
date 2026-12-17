@@ -12,11 +12,13 @@ import '../example/main.dart' show buildExampleHandler;
 
 void main() {
   late String protocolPath;
+  String? compiledPublicDir;
   Directory? compiledTempDir;
 
   setUpAll(() async {
-    final resolved = await _resolveOrCompileTestProtocol();
+    final resolved = await _resolveOrCompileTestAssets();
     protocolPath = resolved.protocolPath;
+    compiledPublicDir = resolved.publicDir;
     compiledTempDir = resolved.ownedTempDir;
   });
 
@@ -38,6 +40,12 @@ void main() {
       publicTempDir = Directory.systemTemp.createTempSync(
         'webui_shelf_ffi_e2e_dist_',
       );
+      if (compiledPublicDir != null) {
+        _copyDirectoryRecursiveSync(
+          Directory(compiledPublicDir!),
+          publicTempDir,
+        );
+      }
       File(protocolPath).copySync(p.join(publicTempDir.path, 'protocol.bin'));
       File(p.join(publicTempDir.path, 'app.js'))
           .writeAsStringSync('export const booted = true;\n');
@@ -95,14 +103,8 @@ void main() {
       for (final match in styleTags) {
         expect(match.group(0), contains('nonce="$nonce"'));
       }
-      expect(
-        html,
-        matches(
-          RegExp(
-            '<script type="module"[^>]*src="/streaming\\.js"[^>]*nonce="$nonce"',
-          ),
-        ),
-      );
+      expect(html, isNot(contains('/streaming.js')));
+      expect(html, isNot(contains('/islands.js')));
       expect(
         html,
         matches(
@@ -221,7 +223,7 @@ void main() {
       expect(decoded, isNotEmpty);
     });
 
-    test('5. GET /stream and GET /stream/live stream progressive boundaries, live slot.update patches, and terminal records', () async {
+    test('5. GET /stream and GET /stream/live stream progressive boundaries, live updates, and terminal records', () async {
       final terminalRecordPattern = RegExp(
         r'\[\s*\d+\s*,\s*4\s*,\s*0\s*,\s*\{\s*\}\s*\]',
       );
@@ -241,6 +243,23 @@ void main() {
       ).allMatches(finalStreamRes.body)) {
         expect(match.group(0), contains('nonce="$finalStreamNonce"'));
       }
+      expect(finalStreamRes.body, isNot(contains('/index.js')));
+      expect(
+        finalStreamRes.body,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/streaming\\.js"[^>]*nonce="$finalStreamNonce"',
+          ),
+        ),
+      );
+      expect(
+        finalStreamRes.body,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/islands\\.js"[^>]*nonce="$finalStreamNonce"',
+          ),
+        ),
+      );
       expect(finalStreamRes.body, contains('Summary Boundary Ready'));
       expect(finalStreamRes.body, contains('Final Boundary Complete'));
       expect(finalStreamRes.body, matches(terminalRecordPattern));
@@ -274,13 +293,124 @@ void main() {
       expect(headStreamRes.bodyBytes, isEmpty);
     });
 
-    test('6. Blocks /protocol.bin, /PROTOCOL.BIN, and /%70rotocol.bin with 404 while serving public assets', () async {
+    test('6. GET /stream/defer streams entry-document <fallback> placeholders, out-of-order <template for="wb..."> DPU patches, inlineCurrent, and concurrent live updates', () async {
+      final terminalRecordPattern = RegExp(
+        r'\[\s*\d+\s*,\s*4\s*,\s*0\s*,\s*\{\s*\}\s*\]',
+      );
+      final updateRecordPattern = RegExp(r'\[\s*\d+\s*,\s*2\s*,');
+
+      final deferRes = await client.get(
+        baseUri.replace(path: '/stream/defer'),
+        headers: const <String, String>{'Accept': 'text/html'},
+      );
+      expect(deferRes.statusCode, equals(200));
+      expect(deferRes.headers['x-accel-buffering'], equals('no'));
+
+      final deferNonce = RegExp(r"'nonce-([A-Za-z0-9_-]{22})'")
+          .firstMatch(deferRes.headers['content-security-policy']!)!
+          .group(1)!;
+      final html = deferRes.body;
+      expect(html, isNot(contains('{{')));
+      for (final match in RegExp(r'<style\b[^>]*>').allMatches(html)) {
+        expect(match.group(0), contains('nonce="$deferNonce"'));
+      }
+
+      expect(html, isNot(contains('/index.js')));
+      expect(
+        html,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/streaming\\.js"[^>]*nonce="$deferNonce"',
+          ),
+        ),
+      );
+      expect(
+        html,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/islands\\.js"[^>]*nonce="$deferNonce"',
+          ),
+        ),
+      );
+
+      // 1. Inline boundaries (fast-cache + shell-summary via inlineCurrent) flushed in shell.
+      final fastInlinePos = html.indexOf(
+        'Fast Cache Hit — Zero Template Patch Overhead',
+      );
+      final currentInlinePos = html.indexOf(
+        'Shell Summary Ready from Retained Initial State',
+      );
+      expect(fastInlinePos, greaterThan(0));
+      expect(currentInlinePos, greaterThan(fastInlinePos));
+
+      // 2. Shell <fallback> skeletons flushed in declaration order (slow-report before live-cpu & live-mem).
+      final slowFallbackPos = html.indexOf('Loading slow analytics report…');
+      final cpuFallbackPos = html.indexOf('Connecting CPU telemetry feed…');
+      final memFallbackPos = html.indexOf('Connecting memory telemetry feed…');
+      expect(slowFallbackPos, greaterThan(currentInlinePos));
+      expect(cpuFallbackPos, greaterThan(slowFallbackPos));
+      expect(memFallbackPos, greaterThan(cpuFallbackPos));
+
+      // 3. Out-of-order DPU <template for="wb..."> patches arrive at body_end:
+      //    live-cpu and live-mem commit BEFORE slow-report despite slow-report being declared earlier!
+      expect(html, matches(RegExp(r'<template\b[^>]*\bfor="wb\d+"')));
+      final cpuResolvedPos = html.indexOf('CPU: 31% (connected)');
+      final memResolvedPos = html.indexOf('Memory: 396 MB (connected)');
+      final slowResolvedPos = html.indexOf(
+        'Quarterly Analytics Report Complete',
+      );
+      expect(cpuResolvedPos, greaterThan(memFallbackPos));
+      expect(memResolvedPos, greaterThan(memFallbackPos));
+      expect(
+        slowResolvedPos,
+        greaterThan(cpuResolvedPos),
+        reason: 'Expected live-cpu patch to arrive before slow-report patch',
+      );
+      expect(
+        slowResolvedPos,
+        greaterThan(memResolvedPos),
+        reason: 'Expected live-mem patch to arrive before slow-report patch',
+      );
+
+      // 4. Concurrent live update records ([...,2,...]) and terminal [...,4,0,{}] record.
+      expect(html, matches(updateRecordPattern));
+      expect(html, contains('CPU: 24% (tick 1)'));
+      expect(html, contains('CPU: 19% (nominal)'));
+      expect(html, contains('Memory: 412 MB (tick 1)'));
+      expect(html, contains('Memory: 428 MB (steady)'));
+      expect(html, matches(terminalRecordPattern));
+    });
+
+    test('7. Blocks /protocol.bin, /PROTOCOL.BIN, and /%70rotocol.bin with 404 while serving public assets and esbuild split bundles', () async {
       final allowedAsset = await client.get(baseUri.replace(path: '/app.js'));
       expect(allowedAsset.statusCode, equals(200));
       expect(
         allowedAsset.headers['cache-control'],
         equals(webuiRevalidateCacheControl),
       );
+
+      if (compiledPublicDir != null) {
+        for (final bundlePath in const <String>[
+          '/index.js',
+          '/islands.js',
+          '/streaming.js',
+          '/transitions.css',
+        ]) {
+          final bundleRes = await client.get(baseUri.replace(path: bundlePath));
+          expect(bundleRes.statusCode, equals(200), reason: bundlePath);
+        }
+        final publicEntries = Directory(compiledPublicDir!)
+            .listSync()
+            .map((e) => p.basename(e.path))
+            .toList(growable: false);
+        // esbuild --splitting emits shared/lazy chunks (including streaming-dpu-fallback) alongside index.js, islands.js, & streaming.js.
+        expect(
+          publicEntries.where((name) => name.endsWith('.js')).length,
+          greaterThanOrEqualTo(4),
+          reason:
+              'Expected split ESM chunks in public/: ${publicEntries.join(', ')}',
+        );
+      }
 
       for (final rawBlocked in <String>[
         '/protocol.bin',
@@ -296,7 +426,7 @@ void main() {
       }
     });
 
-    test('7. Subprocess example/main.dart --port=0 serves 200 /, blocks /protocol.bin with 404, and drains cleanly on SIGINT', () async {
+    test('8. Subprocess example/main.dart --port=0 serves 200 / and /stream/defer, blocks /protocol.bin with 404, and drains cleanly on SIGINT', () async {
       final proc = await Process.start(Platform.resolvedExecutable, <String>[
         'example/main.dart',
         '--protocol',
@@ -342,6 +472,13 @@ void main() {
       );
       expect(okRes.statusCode, equals(200));
       expect(okRes.body, contains('Microsoft WebUI on Dart Shelf'));
+
+      final deferSubRes = await client.get(
+        subBase.replace(path: '/stream/defer'),
+        headers: const <String, String>{'Accept': 'text/html'},
+      );
+      expect(deferSubRes.statusCode, equals(200));
+      expect(deferSubRes.body, contains('Quarterly Analytics Report Complete'));
 
       final blockedRes = await client.get(
         subBase.replace(path: '/protocol.bin'),
@@ -457,12 +594,15 @@ Future<void> main(List<String> args) async {
         req,
         initialState: RenderState.fromMap(<String, Object?>{
           'cspNonce': webuiCspNonceOf(req) ?? '',
+          'streaming': true,
           'navTitle': 'AOT',
           'title': 'Stream AOT',
           'statusKey': 'aot',
         }),
-        onBoundary: (_) => RenderState.fromMap(
-          const <String, Object?>{'label': 'AOT Streamed'},
+        onBoundary: (_) => BoundaryResolution.inline(
+          RenderState.fromMap(
+            const <String, Object?>{'label': 'AOT Streamed'},
+          ),
         ),
       );
     }
@@ -608,8 +748,8 @@ Future<void> main(List<String> args) async {
   );
 }
 
-Future<({String protocolPath, Directory? ownedTempDir})>
-_resolveOrCompileTestProtocol() async {
+Future<({String protocolPath, String? publicDir, Directory? ownedTempDir})>
+_resolveOrCompileTestAssets() async {
   final envProtocol = Platform.environment['WEBUI_SHELF_TEST_PROTOCOL'];
   if (envProtocol != null && envProtocol.trim().isNotEmpty) {
     final file = File(envProtocol);
@@ -619,31 +759,77 @@ _resolveOrCompileTestProtocol() async {
         '$envProtocol',
       );
     }
-    return (protocolPath: file.absolute.path, ownedTempDir: null);
-  }
-
-  final webuiCli = _locateWebUICliExecutable();
-  if (webuiCli == null) {
-    throw StateError(
-      'Unable to locate compiled protocol.bin or the `webui` CLI. '
-      'Set WEBUI_SHELF_TEST_PROTOCOL=<path/to/protocol.bin> or '
-      'WEBUI_CLI=<path/to/webui>.',
+    return (
+      protocolPath: file.absolute.path,
+      publicDir: null,
+      ownedTempDir: null,
     );
   }
 
   final tempOut = Directory.systemTemp.createTempSync(
     'webui_shelf_test_build_',
   );
-  final result = await Process.run(webuiCli, <String>[
-    'build',
-    'example/web',
-    '--out',
-    tempOut.path,
-    '--plugin',
-    'webui',
-    '--css',
-    'style',
-  ], workingDirectory: Directory.current.path);
+
+  final nodeModulesDir = Directory(p.join('example', 'web', 'node_modules'));
+  if (nodeModulesDir.existsSync()) {
+    final buildResult = await Process.run(Platform.resolvedExecutable, <String>[
+      '--packages=tool/empty_package_config.json',
+      'tool/build_example.dart',
+      '--out',
+      tempOut.path,
+    ], workingDirectory: Directory.current.path);
+    if (buildResult.exitCode != 0) {
+      tempOut.deleteSync(recursive: true);
+      throw StateError(
+        '`tool/build_example.dart --out ${tempOut.path}` failed '
+        '(exit ${buildResult.exitCode}):\n'
+        '${buildResult.stdout}\n${buildResult.stderr}',
+      );
+    }
+    final builtProtocol = File(p.join(tempOut.path, 'protocol.bin'));
+    final builtPublic = Directory(p.join(tempOut.path, 'public'));
+    if (!builtProtocol.existsSync() ||
+        builtProtocol.lengthSync() == 0 ||
+        !builtPublic.existsSync()) {
+      tempOut.deleteSync(recursive: true);
+      throw StateError(
+        'tool/build_example.dart succeeded without emitting protocol.bin and public/.',
+      );
+    }
+    return (
+      protocolPath: builtProtocol.path,
+      publicDir: builtPublic.path,
+      ownedTempDir: tempOut,
+    );
+  }
+
+  final webuiCli = _locateWebUICliExecutable();
+  if (webuiCli == null) {
+    tempOut.deleteSync(recursive: true);
+    throw StateError(
+      'Unable to locate compiled protocol.bin or the `webui` CLI. '
+      'Run `cd example/web && npm install`, set '
+      'WEBUI_SHELF_TEST_PROTOCOL=<path/to/protocol.bin>, or set '
+      'WEBUI_CLI=<path/to/webui>.',
+    );
+  }
+
+  final builtProtocolPath = p.join(tempOut.path, 'protocol.bin');
+  final result = await Process.run(
+    webuiCli,
+    <String>[
+      'build',
+      'example/web',
+      '--out',
+      builtProtocolPath,
+      '--plugin',
+      'webui',
+      '--css',
+      'style',
+    ],
+    workingDirectory: Directory.current.path,
+    runInShell: Platform.isWindows && webuiCli.toLowerCase().endsWith('.cmd'),
+  );
   if (result.exitCode != 0) {
     tempOut.deleteSync(recursive: true);
     throw StateError(
@@ -652,12 +838,16 @@ _resolveOrCompileTestProtocol() async {
     );
   }
 
-  final builtProtocol = File(p.join(tempOut.path, 'protocol.bin'));
+  final builtProtocol = File(builtProtocolPath);
   if (!builtProtocol.existsSync() || builtProtocol.lengthSync() == 0) {
     tempOut.deleteSync(recursive: true);
     throw StateError('webui build succeeded without emitting protocol.bin.');
   }
-  return (protocolPath: builtProtocol.path, ownedTempDir: tempOut);
+  return (
+    protocolPath: builtProtocol.path,
+    publicDir: null,
+    ownedTempDir: tempOut,
+  );
 }
 
 String? _locateWebUICliExecutable() {
@@ -669,16 +859,19 @@ String? _locateWebUICliExecutable() {
     throw StateError('WEBUI_CLI points to a non-existent binary: $envCli');
   }
 
-  final exeName = Platform.isWindows ? 'webui.exe' : 'webui';
-  final siblingCandidate = File(
-    p.normalize(p.join('..', 'webui', 'target', 'release', exeName)),
+  final localBinName = Platform.isWindows ? 'webui.cmd' : 'webui';
+  final localCandidate = File(
+    p.join('example', 'web', 'node_modules', '.bin', localBinName),
   );
-  if (siblingCandidate.existsSync()) {
-    return siblingCandidate.absolute.path;
+  if (localCandidate.existsSync()) {
+    return localCandidate.absolute.path;
   }
 
+  final exeName = Platform.isWindows ? 'webui.exe' : 'webui';
   try {
-    final probe = Process.runSync(exeName, const <String>['--version']);
+    final probe = Process.runSync(exeName, const <String>[
+      '--help',
+    ], runInShell: Platform.isWindows);
     if (probe.exitCode == 0) {
       return exeName;
     }

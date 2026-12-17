@@ -79,21 +79,28 @@ final class FakeWebUIRenderer implements WebUIRenderer {
   @override
   final HydrationPlugin plugin;
 
-  /// Scripted `<boundary>` descriptors emitted sequentially during streaming.
+  /// Scripted `<boundary>` descriptors emitted during streaming.
   List<BoundaryDescriptor> scriptedBoundaries;
 
-  /// Optional exception thrown when `streamBytes` is invoked inside `onListen`.
-  Object? throwOnStreamBytesInit;
-
-  /// Optional exception thrown when resuming a specific `instanceId` in
-  /// [streamBytes] or [FakeStreamingSession.resume].
-  Map<int, Object> throwOnResumeByInstanceId = <int, Object>{};
-
-  /// Optional exception thrown when calling [FakeStreamingSession.update].
-  Object? throwOnSessionUpdate;
+  /// Optional exception thrown when opening a session in [sessionOpener].
+  Object? throwOnSessionOpen;
 
   /// Optional exception thrown when calling [FakeStreamingSession.start].
   Object? throwOnSessionStart;
+
+  /// Optional exception thrown when calling [FakeStreamingSession.advance].
+  Object? throwOnSessionAdvance;
+
+  /// Optional exception thrown when resuming a specific `instanceId` in
+  /// [FakeStreamingSession.resume].
+  Map<int, Object> throwOnResumeByInstanceId = <int, Object>{};
+
+  /// Optional exception thrown when resuming a specific `instanceId` in
+  /// [FakeStreamingSession.resumeCurrent].
+  Map<int, Object> throwOnResumeCurrentByInstanceId = <int, Object>{};
+
+  /// Optional exception thrown when calling [FakeStreamingSession.update].
+  Object? throwOnSessionUpdate;
 
   /// Recorded buffered `renderBytes` calls.
   final List<RecordedRenderCall> renderCalls = <RecordedRenderCall>[];
@@ -123,6 +130,10 @@ final class FakeWebUIRenderer implements WebUIRenderer {
   WebUIStreamSessionOpener get sessionOpener => (RenderOptions options) {
     if (_isClosed) {
       throw StateError('WebUIRenderer is closed.');
+    }
+    final openError = throwOnSessionOpen;
+    if (openError != null) {
+      throw openError;
     }
     openStreamCalls++;
     activeOpenSessions++;
@@ -219,8 +230,9 @@ final class FakeWebUIRenderer implements WebUIRenderer {
     RenderOptions options = const RenderOptions(),
   }) {
     throw UnsupportedError(
-      'WebUIStreamingSession is a final native class; use sessionOpener via '
-      'createWebUIDeliveryForTesting for Tier 2 unit tests.',
+      'WebUIStreamingSession is a final native class; wire '
+      'createWebUIDeliveryForTesting(renderer, sessionOpener: '
+      'renderer.sessionOpener) in unit tests.',
     );
   }
 
@@ -230,161 +242,11 @@ final class FakeWebUIRenderer implements WebUIRenderer {
     RenderOptions options = const RenderOptions(),
     required BoundaryResolver onBoundary,
   }) {
-    _ensureOpen();
-    final initError = throwOnStreamBytesInit;
-    if (initError != null) {
-      if (initError is Error) {
-        throw initError;
-      }
-      throw initError;
-    }
-
-    late final StreamController<Uint8List> controller;
-    Completer<void>? resumeCompleter;
-    final cancelCompleter = Completer<void>();
-    var isCancelled = false;
-    var sessionOpened = false;
-
-    void closeSessionAccounting() {
-      if (sessionOpened) {
-        sessionOpened = false;
-        activeOpenSessions--;
-      }
-    }
-
-    Future<void> waitIfPaused() async {
-      while (!isCancelled && resumeCompleter != null) {
-        await resumeCompleter!.future;
-      }
-    }
-
-    Future<bool> emit(String chunk) async {
-      if (isCancelled) {
-        return false;
-      }
-      controller.add(utf8.encode(chunk));
-      final yieldCompleter = Completer<void>();
-      Timer.run(yieldCompleter.complete);
-      await yieldCompleter.future;
-      return !isCancelled;
-    }
-
-    Future<void> pump() async {
-      try {
-        _ensureOpen();
-        await waitIfPaused();
-        if (isCancelled) {
-          return;
-        }
-        openStreamCalls++;
-        activeOpenSessions++;
-        sessionOpened = true;
-
-        final initJson = _decodeStateJson(initialState);
-        final nonceAttr = options.nonce == null
-            ? ''
-            : ' nonce="${options.nonce}"';
-        if (!await emit(
-          '<!doctype html><html><head><meta name="webui-nonce"$nonceAttr></head>'
-          '<body data-path="${options.requestPath}" data-init=\'$initJson\'>',
-        )) {
-          return;
-        }
-
-        final boundaries = List<BoundaryDescriptor>.of(scriptedBoundaries);
-        for (final boundary in boundaries) {
-          await waitIfPaused();
-          if (isCancelled) {
-            return;
-          }
-
-          final outcome = onBoundary(boundary);
-          final RenderState resolved;
-          if (outcome is RenderState) {
-            resolved = outcome;
-          } else {
-            final winner = await Future.any<Object?>(<Future<Object?>>[
-              outcome,
-              cancelCompleter.future.then((_) => null),
-            ]);
-            if (isCancelled || winner == null) {
-              outcome.ignore();
-              return;
-            }
-            resolved = winner as RenderState;
-          }
-
-          await waitIfPaused();
-          if (isCancelled) {
-            return;
-          }
-
-          final injectedError = throwOnResumeByInstanceId[boundary.instanceId];
-          if (injectedError != null) {
-            throw injectedError;
-          }
-
-          final boundaryJson = _decodeStateJson(resolved);
-          if (!await emit(
-            '<div data-boundary="${boundary.name}" '
-            'data-id="${boundary.instanceId}">$boundaryJson</div>',
-          )) {
-            return;
-          }
-        }
-
-        await waitIfPaused();
-        if (isCancelled) {
-          return;
-        }
-        await emit('</body></html><!-- [1,4,0,{}] -->');
-      } catch (error, stackTrace) {
-        closeSessionAccounting();
-        if (!isCancelled) {
-          controller.addError(error, stackTrace);
-        }
-      } finally {
-        closeSessionAccounting();
-        if (!cancelCompleter.isCompleted) {
-          cancelCompleter.complete();
-        }
-        if (!isCancelled) {
-          await controller.close();
-        } else if (!controller.isClosed) {
-          unawaited(controller.close());
-        }
-      }
-    }
-
-    controller = StreamController<Uint8List>(
-      onListen: () {
-        unawaited(pump());
-      },
-      onPause: () {
-        resumeCompleter ??= Completer<void>();
-      },
-      onResume: () {
-        final pending = resumeCompleter;
-        resumeCompleter = null;
-        if (pending != null && !pending.isCompleted) {
-          pending.complete();
-        }
-      },
-      onCancel: () {
-        isCancelled = true;
-        closeSessionAccounting();
-        if (!cancelCompleter.isCompleted) {
-          cancelCompleter.complete();
-        }
-        final pending = resumeCompleter;
-        resumeCompleter = null;
-        if (pending != null && !pending.isCompleted) {
-          pending.complete();
-        }
-      },
+    throw UnsupportedError(
+      'WebUIDelivery.streamHtml uses sessionOpener directly; wire '
+      'createWebUIDeliveryForTesting(renderer, sessionOpener: '
+      'renderer.sessionOpener) in unit tests.',
     );
-
-    return controller.stream;
   }
 
   @override
@@ -399,9 +261,11 @@ final class FakeWebUIRenderer implements WebUIRenderer {
   }
 }
 
-/// Deterministic in-memory [WebUIStreamSessionHandle] double mimicking Rust
-/// `SessionCore` state transitions (`start`, `resume`, `update`, `advance`,
-/// `close`, and 128-updatable-occurrence enforcement).
+/// Deterministic in-memory [WebUIStreamSessionHandle] double mimicking WebUI
+/// `v3.6.0` Rust `ContinuationVm` and `SessionCore` state transitions (`start`,
+/// `resume`, `resumeCurrent`, `deferredCount`, `update`, `advance`, `close`,
+/// `_retainedState` top-level overlays, `at_body_end` gating, and
+/// 128-updatable-occurrence enforcement).
 final class FakeStreamingSession implements WebUIStreamSessionHandle {
   /// Creates a [FakeStreamingSession].
   FakeStreamingSession({
@@ -418,24 +282,45 @@ final class FakeStreamingSession implements WebUIStreamSessionHandle {
 
   /// Scripted boundaries traversed by this session.
   final List<BoundaryDescriptor> boundaries;
+
   final Set<int> _updatableIds = <int>{};
+  final Map<int, BoundaryDescriptor> _parkedBoundaries =
+      <int, BoundaryDescriptor>{};
+  final Map<String, Object?> _retainedState = <String, Object?>{};
 
   /// Recorded `(instanceId, mode)` tuples passed to [resume].
   final List<(int, BoundaryMode)> resumeCalls = <(int, BoundaryMode)>[];
 
+  /// Recorded `(instanceId, mode)` tuples passed to [resumeCurrent].
+  final List<(int, BoundaryMode)> resumeCurrentCalls = <(int, BoundaryMode)>[];
+
   /// Recorded `(instanceId, patchJson)` tuples passed to [update].
   final List<(int, String)> updateCalls = <(int, String)>[];
+
+  /// Total number of [advance] calls invoked on this session.
+  int advanceCallCount = 0;
 
   bool _isClosed = false;
   bool _started = false;
   bool _done = false;
   bool _failed = false;
   bool _awaitingAdvance = false;
+  bool _atBodyEnd = false;
   int _nextIndex = 0;
   BoundaryDescriptor? _currentPending;
 
   @override
   bool get isClosed => _isClosed;
+
+  @override
+  int get deferredCount {
+    _checkUsable('deferred_count');
+    return _parkedBoundaries.length;
+  }
+
+  /// Snapshot of the session's current retained top-level state map.
+  Map<String, Object?> get retainedStateSnapshot =>
+      Map<String, Object?>.unmodifiable(_retainedState);
 
   @override
   WebUIStreamingStep start(RenderState initialState) {
@@ -455,6 +340,13 @@ final class FakeStreamingSession implements WebUIStreamSessionHandle {
     }
 
     final initJson = _decodeStateJson(initialState);
+    final decodedInit = jsonDecode(initJson);
+    if (decodedInit is Map<String, Object?>) {
+      _retainedState
+        ..clear()
+        ..addAll(decodedInit);
+    }
+
     final nonceAttr = options.nonce == null ? '' : ' nonce="${options.nonce}"';
     if (boundaries.isEmpty) {
       _done = true;
@@ -486,16 +378,11 @@ final class FakeStreamingSession implements WebUIStreamSessionHandle {
     BoundaryMode mode = BoundaryMode.finalMode,
   }) {
     _checkUsable('resume');
-    final pending = _currentPending;
-    if (!_started ||
-        _done ||
-        _awaitingAdvance ||
-        pending == null ||
-        pending.instanceId != boundaryInstanceId) {
+    if (!_started || _done) {
       _failed = true;
       throw const WebUIException(
         operation: 'webui_streaming_session_resume',
-        message: 'invalid resume state or boundary instance id',
+        message: 'invalid session state for resume',
       );
     }
 
@@ -505,58 +392,250 @@ final class FakeStreamingSession implements WebUIStreamSessionHandle {
       throw injected;
     }
 
-    if (mode == BoundaryMode.updatable) {
-      if (_updatableIds.length >= 128) {
-        throw const WebUIException(
-          operation: 'webui_streaming_session_resume',
-          message: 'maximum 128 updatable boundary occurrences exceeded',
-        );
-      }
-      _updatableIds.add(boundaryInstanceId);
+    final stateJson = _decodeStateJson(state);
+    final decoded = jsonDecode(stateJson);
+    if (decoded is! Map<String, Object?>) {
+      _failed = true;
+      throw const WebUIException(
+        operation: 'webui_streaming_session_resume',
+        message: 'boundary state must be a JSON object',
+      );
     }
 
-    final stateJson = _decodeStateJson(state);
-    resumeCalls.add((boundaryInstanceId, mode));
-    _currentPending = null;
-    _awaitingAdvance = true;
+    // 1. Inline commit on the active cursor boundary.
+    final pending = _currentPending;
+    if (!_atBodyEnd &&
+        !_awaitingAdvance &&
+        pending != null &&
+        pending.instanceId == boundaryInstanceId) {
+      _registerUpdatableIfNeeded(boundaryInstanceId, mode, 'resume');
+      _retainedState.addAll(decoded);
+      final retainedJson = jsonEncode(_retainedState);
+      resumeCalls.add((boundaryInstanceId, mode));
+      _currentPending = null;
+      _awaitingAdvance = true;
+      return WebUIStreamingStep(
+        bytes: utf8.encode(
+          '<div data-boundary="${pending.name}" '
+          'data-id="$boundaryInstanceId" '
+          'data-mode="${mode.name}">$retainedJson</div>',
+        ),
+        done: false,
+      );
+    }
 
-    return WebUIStreamingStep(
-      bytes: utf8.encode(
-        '<div data-boundary="${pending.name}" '
-        'data-id="$boundaryInstanceId" '
-        'data-mode="${mode.name}">$stateJson</div>',
-      ),
-      done: false,
+    // 2. Deferred commit on a parked boundary.
+    if (_parkedBoundaries.containsKey(boundaryInstanceId)) {
+      if (!_atBodyEnd) {
+        _failed = true;
+        throw const WebUIException(
+          operation: 'webui_streaming_session_resume',
+          message: 'deferred_boundary_requires_body_end_error',
+        );
+      }
+      _registerUpdatableIfNeeded(boundaryInstanceId, mode, 'resume');
+      final parked = _parkedBoundaries.remove(boundaryInstanceId)!;
+      _retainedState.addAll(decoded);
+      final retainedJson = jsonEncode(_retainedState);
+      resumeCalls.add((boundaryInstanceId, mode));
+      return WebUIStreamingStep(
+        bytes: utf8.encode(
+          '<template for="wb$boundaryInstanceId" '
+          'data-boundary="${parked.name}" '
+          'data-mode="${mode.name}">$retainedJson</template>\n',
+        ),
+        done: false,
+      );
+    }
+
+    _failed = true;
+    throw const WebUIException(
+      operation: 'webui_streaming_session_resume',
+      message: 'invalid resume state or boundary instance id',
+    );
+  }
+
+  @override
+  WebUIStreamingStep resumeCurrent(
+    int boundaryInstanceId, {
+    BoundaryMode mode = BoundaryMode.finalMode,
+  }) {
+    _checkUsable('resume_current');
+    if (!_started || _done) {
+      _failed = true;
+      throw const WebUIException(
+        operation: 'webui_streaming_session_resume_current',
+        message: 'invalid session state for resumeCurrent',
+      );
+    }
+
+    final injected = owner.throwOnResumeCurrentByInstanceId[boundaryInstanceId];
+    if (injected != null) {
+      _failed = true;
+      throw injected;
+    }
+
+    final retainedJson = jsonEncode(_retainedState);
+
+    // 1. Inline commit against retained state at the active cursor boundary.
+    final pending = _currentPending;
+    if (!_atBodyEnd &&
+        !_awaitingAdvance &&
+        pending != null &&
+        pending.instanceId == boundaryInstanceId) {
+      _registerUpdatableIfNeeded(boundaryInstanceId, mode, 'resume_current');
+      resumeCurrentCalls.add((boundaryInstanceId, mode));
+      _currentPending = null;
+      _awaitingAdvance = true;
+      return WebUIStreamingStep(
+        bytes: utf8.encode(
+          '<div data-boundary="${pending.name}" '
+          'data-id="$boundaryInstanceId" '
+          'data-current="true" '
+          'data-mode="${mode.name}">$retainedJson</div>',
+        ),
+        done: false,
+      );
+    }
+
+    // 2. Deferred commit against retained state at `body_end`.
+    if (_parkedBoundaries.containsKey(boundaryInstanceId)) {
+      if (!_atBodyEnd) {
+        _failed = true;
+        throw const WebUIException(
+          operation: 'webui_streaming_session_resume_current',
+          message: 'deferred_boundary_requires_body_end_error',
+        );
+      }
+      _registerUpdatableIfNeeded(boundaryInstanceId, mode, 'resume_current');
+      final parked = _parkedBoundaries.remove(boundaryInstanceId)!;
+      resumeCurrentCalls.add((boundaryInstanceId, mode));
+      return WebUIStreamingStep(
+        bytes: utf8.encode(
+          '<template for="wb$boundaryInstanceId" '
+          'data-boundary="${parked.name}" '
+          'data-current="true" '
+          'data-mode="${mode.name}">$retainedJson</template>\n',
+        ),
+        done: false,
+      );
+    }
+
+    _failed = true;
+    throw const WebUIException(
+      operation: 'webui_streaming_session_resume_current',
+      message: 'invalid resumeCurrent state or boundary instance id',
     );
   }
 
   @override
   WebUIStreamingStep advance() {
     _checkUsable('advance');
-    if (!_started || _done || !_awaitingAdvance || _currentPending != null) {
+    advanceCallCount++;
+    final injected = owner.throwOnSessionAdvance;
+    if (injected != null) {
+      _failed = true;
+      throw injected;
+    }
+    if (!_started || _done) {
       _failed = true;
       throw const WebUIException(
         operation: 'webui_streaming_session_advance',
         message: 'session is not awaiting advance',
       );
     }
-    _awaitingAdvance = false;
 
+    // 1. Deferring/parking the currently suspended cursor boundary.
+    final pending = _currentPending;
+    if (pending != null && !_awaitingAdvance && !_atBodyEnd) {
+      if (!pending.deferrable) {
+        _failed = true;
+        throw const WebUIException(
+          operation: 'webui_streaming_session_advance',
+          message: 'boundary-not-deferrable',
+        );
+      }
+      _parkedBoundaries[pending.instanceId] = pending;
+      _currentPending = null;
+      final placeholder =
+          '<?wb${pending.instanceId}>'
+          '<div data-fallback="${pending.name}">loading</div>';
+      return _advanceShellWalk(prefixHtml: placeholder);
+    }
+
+    // 2. Advancing after an inline resume/resumeCurrent commit.
+    if (_awaitingAdvance && _currentPending == null && !_atBodyEnd) {
+      _awaitingAdvance = false;
+      return _advanceShellWalk(prefixHtml: '');
+    }
+
+    // 3. Final advance at `body_end` once all deferred boundaries have resumed.
+    if (_atBodyEnd) {
+      if (_parkedBoundaries.isNotEmpty) {
+        _failed = true;
+        throw const WebUIException(
+          operation: 'webui_streaming_session_advance',
+          message:
+              'deferred_boundary_requires_body_end_error: '
+              'unresolved deferred boundaries remain',
+        );
+      }
+      _atBodyEnd = false;
+      _done = true;
+      return WebUIStreamingStep(
+        bytes: utf8.encode('</body></html><!-- [99,4,0,{}] -->'),
+        done: true,
+      );
+    }
+
+    _failed = true;
+    throw const WebUIException(
+      operation: 'webui_streaming_session_advance',
+      message: 'session is not awaiting advance',
+    );
+  }
+
+  WebUIStreamingStep _advanceShellWalk({required String prefixHtml}) {
     if (_nextIndex < boundaries.length) {
       final next = boundaries[_nextIndex++];
       _currentPending = next;
       return WebUIStreamingStep(
-        bytes: utf8.encode('<!-- next:${next.name} -->'),
+        bytes: utf8.encode('$prefixHtml<!-- next:${next.name} -->'),
         done: false,
         boundary: next,
       );
     }
 
+    if (_parkedBoundaries.isNotEmpty) {
+      _atBodyEnd = true;
+      return WebUIStreamingStep(
+        bytes: utf8.encode('$prefixHtml<!-- body_end -->'),
+        done: false,
+      );
+    }
+
     _done = true;
     return WebUIStreamingStep(
-      bytes: utf8.encode('</body></html><!-- [99,4,0,{}] -->'),
+      bytes: utf8.encode('$prefixHtml</body></html><!-- [99,4,0,{}] -->'),
       done: true,
     );
+  }
+
+  void _registerUpdatableIfNeeded(
+    int boundaryInstanceId,
+    BoundaryMode mode,
+    String op,
+  ) {
+    if (mode == BoundaryMode.updatable) {
+      if (_updatableIds.length >= 128) {
+        _failed = true;
+        throw WebUIException(
+          operation: 'webui_streaming_session_$op',
+          message: 'maximum 128 updatable boundary occurrences exceeded',
+        );
+      }
+      _updatableIds.add(boundaryInstanceId);
+    }
   }
 
   @override

@@ -8,13 +8,17 @@
       <a href="/users/999">Missing User (404)</a>
       <a href="/stream">Stream (Final)</a>
       <a href="/stream/live">Live Session (Updatable)</a>
+      <a href="/stream/defer">Out-of-Order (Defer)</a>
     </nav>
   </header>
   <main id="main" class="route-surface" tabindex="-1">
     <h1>Progressive Boundary Stream</h1>
     <p class="intro">
       The document shell flushes immediately while each <code>&lt;boundary&gt;</code>
-      slot resolves or receives live server state patches.
+      slot resolves or receives live server state patches. See
+      <a href="/stream/defer">Out-of-Order DPU Stream (/stream/defer)</a> for
+      entry-document <code>&lt;fallback&gt;</code> deferral and concurrent live
+      feeds.
     </p>
     <h2>1. Summary Slot (Final Mode)</h2>
     <boundary name="summary">

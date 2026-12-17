@@ -6,7 +6,6 @@ export 'package:microsoft_webui/microsoft_webui.dart'
     show
         BoundaryDescriptor,
         BoundaryKey,
-        BoundaryResolver,
         HydrationPlugin,
         NoBoundaryKey,
         NumberBoundaryKey,
@@ -51,4 +50,13 @@ export 'src/headers.dart'
         webuiStyleInventoryHeader;
 export 'src/negotiation.dart' show acceptsWebUIPartial;
 export 'src/streaming.dart'
-    show WebUIBoundaryFallback, WebUIShelfStreamController, WebUIUpdatableSlot;
+    show
+        BoundaryResolution,
+        DeferBoundaryResolution,
+        DeferCurrentBoundaryResolution,
+        InlineBoundaryResolution,
+        InlineCurrentBoundaryResolution,
+        UpdatableBoundaryResolution,
+        UpdatableCurrentBoundaryResolution,
+        WebUIBoundaryFallback,
+        WebUIBoundaryHandler;

@@ -1,12 +1,15 @@
 import 'dart:io';
 
-/// Compiles `example/web` into `example/dist/protocol.bin` with the `webui` CLI
-/// and bundles `example/web/index.ts` and `example/web/streaming.ts` into
-/// `example/dist/public/` with `esbuild --splitting` so both entries share one
+/// Compiles `example/web` into `<outDir>/protocol.bin` with the `webui` CLI,
+/// typechecks `example/web` with `tsc --noEmit`, and bundles
+/// `example/web/index.ts`, `example/web/islands.ts`,
+/// `example/web/streaming.ts`, and `example/web/transitions.css` into
+/// `<outDir>/public/` with `esbuild --splitting` so all entries share one
 /// `@microsoft/webui-framework` module graph.
 ///
 /// Run via:
 /// ```sh
+/// cd example/web && npm install && cd ../..
 /// dart --packages=tool/empty_package_config.json tool/build_example.dart
 /// ```
 void main(List<String> args) {
@@ -33,26 +36,51 @@ void main(List<String> args) {
     }
   }
 
-  final webuiCli = _locateWebUICli();
-  if (webuiCli == null) {
+  final sep = Platform.pathSeparator;
+  final nodeModulesDir = Directory('example${sep}web${sep}node_modules');
+  if (!nodeModulesDir.existsSync()) {
     stderr.writeln(
-      'Could not locate the `webui` CLI. Add `webui` to PATH, set WEBUI_CLI, '
-      'or build ../webui (`cargo build --release -p microsoft-webui-cli`).',
+      'Frontend dependencies not found at ${nodeModulesDir.path}.\n'
+      'Install npm packages first:\n'
+      '  cd example/web && npm install',
     );
     exitCode = 1;
     return;
   }
 
-  final sep = Platform.pathSeparator;
-  final protocolPath = '$outDir${sep}protocol.bin';
-  final publicDir = '$outDir${sep}public';
+  final webuiCli = _locateWebUICli();
+  if (webuiCli == null) {
+    exitCode = 1;
+    return;
+  }
+
+  final tscCli = _locateNodeBin('tsc');
+  if (tscCli == null) {
+    stderr.writeln(
+      'Could not locate `tsc`. Run `cd example/web && npm install` first.',
+    );
+    exitCode = 1;
+    return;
+  }
+
+  final esbuildCli = _locateNodeBin('esbuild');
+  if (esbuildCli == null) {
+    stderr.writeln(
+      'Could not locate `esbuild`. Run `cd example/web && npm install` first.',
+    );
+    exitCode = 1;
+    return;
+  }
+
   final existingOut = Directory(outDir);
   if (existingOut.existsSync()) {
     existingOut.deleteSync(recursive: true);
   }
+  final protocolPath = '$outDir${sep}protocol.bin';
+  final publicDir = '$outDir${sep}public';
   Directory(publicDir).createSync(recursive: true);
 
-  final protocolBuild = Process.runSync(webuiCli, <String>[
+  final protocolBuild = _runExecutable(webuiCli, <String>[
     'build',
     'example/web',
     '--out',
@@ -70,8 +98,22 @@ void main(List<String> args) {
   }
   stdout.write(protocolBuild.stdout);
 
+  final tscCheck = _runExecutable(tscCli, const <String>[
+    '--noEmit',
+    '-p',
+    'example/web/tsconfig.json',
+  ]);
+  if (tscCheck.exitCode != 0) {
+    stderr.writeln('TypeScript typecheck (`tsc --noEmit`) failed:');
+    stderr.write(tscCheck.stdout);
+    stderr.write(tscCheck.stderr);
+    exitCode = tscCheck.exitCode;
+    return;
+  }
+
   final esbuildArgs = <String>[
     'example/web/index.ts',
+    'example/web/islands.ts',
     'example/web/streaming.ts',
     'example/web/transitions.css',
     '--bundle',
@@ -79,12 +121,11 @@ void main(List<String> args) {
     '--format=esm',
     '--target=es2022',
     '--define:__WEBUI_DEV__=$devMode',
-    '--tsconfig-raw={"compilerOptions":{"experimentalDecorators":true,"useDefineForClassFields":false}}',
-    ..._localWebUIAliases(),
+    '--tsconfig=example/web/tsconfig.json',
     '--outdir=$publicDir',
   ];
 
-  final esbuildResult = _runEsbuild(esbuildArgs);
+  final esbuildResult = _runExecutable(esbuildCli, esbuildArgs);
   if (esbuildResult.exitCode != 0) {
     stderr.writeln('Failed to bundle example/web entries with esbuild:');
     stderr.write(esbuildResult.stdout);
@@ -94,59 +135,72 @@ void main(List<String> args) {
   }
 
   stdout.writeln(
-    'Bundled browser entries (index.js + streaming.js) -> $publicDir',
+    'Bundled browser entries (index.js + islands.js + streaming.js) -> $publicDir',
   );
 }
 
 String? _locateWebUICli() {
   final envCli = Platform.environment['WEBUI_CLI'];
   if (envCli != null && envCli.trim().isNotEmpty) {
-    return envCli;
+    if (File(envCli).existsSync()) {
+      return envCli;
+    }
+    stderr.writeln('WEBUI_CLI points to a missing executable: $envCli');
+    return null;
   }
-  final exe = Platform.isWindows ? 'webui.exe' : 'webui';
-  final sep = Platform.pathSeparator;
-  final sibling = File('..${sep}webui${sep}target${sep}release$sep$exe');
-  if (sibling.existsSync()) {
-    return sibling.path;
+
+  final localWebUI = _locateNodeBin('webui');
+  if (localWebUI != null) {
+    return localWebUI;
   }
+
+  final pathExe = Platform.isWindows ? 'webui.exe' : 'webui';
   try {
-    final probe = Process.runSync(exe, const <String>['--version']);
+    final probe = Process.runSync(pathExe, const <String>[
+      '--help',
+    ], runInShell: Platform.isWindows);
     if (probe.exitCode == 0) {
-      return exe;
+      return pathExe;
     }
   } on ProcessException {
     // Fall through.
   }
+
+  stderr.writeln(
+    'Could not locate the `webui` CLI. Run `cd example/web && npm install`, '
+    'set WEBUI_CLI, or add `webui` to PATH.',
+  );
   return null;
 }
 
-List<String> _localWebUIAliases() {
+String? _locateNodeBin(String name) {
   final sep = Platform.pathSeparator;
-  final packagesDir = Directory('..${sep}webui${sep}packages');
-  if (!packagesDir.existsSync()) {
-    return const <String>[];
+  final binName = Platform.isWindows ? '$name.cmd' : name;
+  final localBin = File(
+    'example${sep}web${sep}node_modules$sep.bin$sep$binName',
+  );
+  if (localBin.existsSync()) {
+    return localBin.path;
   }
-  final fwSrc = '${packagesDir.path}${sep}webui-framework${sep}src';
-  final dlvSrc = '${packagesDir.path}${sep}webui-delivery${sep}src';
-  return <String>[
-    '--alias:@microsoft/webui-framework=$fwSrc${sep}index.ts',
-    '--alias:@microsoft/webui-framework/runtime.js=$fwSrc${sep}runtime.ts',
-    '--alias:@microsoft/webui-framework/streaming.js=$fwSrc${sep}streaming-entry.ts',
-    '--alias:@microsoft/webui-delivery/router.js=$dlvSrc${sep}router.ts',
-    '--alias:@microsoft/webui-delivery/resources.js=$dlvSrc${sep}resources-entry.ts',
-  ];
+
+  try {
+    final probeFlag = name == 'webui' ? '--help' : '--version';
+    final probe = Process.runSync(binName, <String>[
+      probeFlag,
+    ], runInShell: Platform.isWindows);
+    if (probe.exitCode == 0) {
+      return binName;
+    }
+  } on ProcessException {
+    // Not on PATH.
+  }
+  return null;
 }
 
-ProcessResult _runEsbuild(List<String> esbuildArgs) {
-  final directExe = Platform.isWindows ? 'esbuild.cmd' : 'esbuild';
-  try {
-    return Process.runSync(directExe, esbuildArgs);
-  } on ProcessException {
-    final npxExe = Platform.isWindows ? 'npx.cmd' : 'npx';
-    return Process.runSync(npxExe, <String>[
-      '--yes',
-      'esbuild',
-      ...esbuildArgs,
-    ]);
-  }
-}
+ProcessResult _runExecutable(String executable, List<String> args) =>
+    Process.runSync(
+      executable,
+      args,
+      runInShell:
+          Platform.isWindows && executable.toLowerCase().endsWith('.cmd'),
+    );

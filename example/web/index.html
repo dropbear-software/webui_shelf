@@ -3,17 +3,103 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <base href="/">
   <title>{{title}}</title>
   <link rel="stylesheet" href="/transitions.css">
-  <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
+  <if condition="streaming">
+    <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
+  </if>
 </head>
 <body>
-  <route path="/" component="app-shell">
-    <route path="" component="home-page" exact />
-    <route path="users/:id" component="user-page" error="route-error" exact />
-  </route>
-  <route path="/stream" component="stream-page" exact />
-  <script type="module" src="/index.js" nonce="{{cspNonce}}"></script>
+  <if condition="!deferStream">
+    <route path="/" component="app-shell">
+      <route path="" component="home-page" exact />
+      <route path="users/:id" component="user-page" error="route-error" exact />
+    </route>
+    <route path="/stream" component="stream-page" exact />
+  </if>
+  <if condition="deferStream">
+    <div class="defer-page">
+      <a class="defer-skip-link" href="#main">Skip to content</a>
+      <header class="defer-header">
+        <a class="defer-brand" href="/">webui_shelf</a>
+        <nav class="defer-nav" aria-label="Primary navigation">
+          <a href="/">Home</a>
+          <a href="/users/42">User 42</a>
+          <a href="/users/999">Missing User (404)</a>
+          <a href="/stream">Stream (Final)</a>
+          <a href="/stream/live">Live Session (Updatable)</a>
+          <a href="/stream/defer">Out-of-Order (Defer)</a>
+        </nav>
+      </header>
+      <main id="main" class="defer-main" tabindex="-1">
+        <h1>{{pageTitle}}</h1>
+        <p class="defer-intro">
+          Entry-document <code>&lt;boundary&gt;</code> slots flush the full HTML
+          shell and <code>&lt;fallback&gt;</code> skeletons immediately, resolve
+          out of order via Declarative Partial Updates
+          (<code>&lt;template for="wb…"&gt;</code>), and multiplex concurrent
+          live <code>Stream&lt;RenderState&gt;</code> feeds.
+        </p>
+
+        <h2>1. Fast Cache Hit (Inline at Cursor)</h2>
+        <boundary name="fast-cache">
+          <metric-card label="{{fastCache}}"></metric-card>
+        </boundary>
+
+        <h2>2. Shell Retained State (Inline via resumeCurrent)</h2>
+        <boundary name="shell-summary">
+          <metric-card label="{{shellSummary}}"></metric-card>
+        </boundary>
+
+        <h2>3. Slow Analytics Report (Deferred Out-of-Order)</h2>
+        <boundary name="slow-report">
+          <fallback>
+            <div class="defer-fallback" aria-busy="true">
+              Loading slow analytics report…
+            </div>
+          </fallback>
+          <metric-card label="{{slowReport}}"></metric-card>
+        </boundary>
+
+        <div class="defer-grid">
+          <section class="defer-slot-card">
+            <h2>4. Live CPU Feed (Deferred Updatable)</h2>
+            <boundary name="live-cpu">
+              <fallback>
+                <div class="defer-fallback" aria-busy="true">
+                  Connecting CPU telemetry feed…
+                </div>
+              </fallback>
+              <telemetry-feed></telemetry-feed>
+            </boundary>
+          </section>
+
+          <section class="defer-slot-card">
+            <h2>5. Live Memory &amp; Island (Deferred Updatable)</h2>
+            <boundary name="live-mem">
+              <fallback>
+                <div class="defer-fallback" aria-busy="true">
+                  Connecting memory telemetry feed…
+                </div>
+              </fallback>
+              <telemetry-feed></telemetry-feed>
+              <app-counter></app-counter>
+            </boundary>
+          </section>
+        </div>
+      </main>
+      <footer class="defer-footer">
+        HTML first. Native Rust SSR + Dart Shelf HTTP delivery.
+      </footer>
+    </div>
+  </if>
+  <if condition="!streaming">
+    <script type="module" src="/index.js" nonce="{{cspNonce}}"></script>
+  </if>
+  <if condition="streaming">
+    <script type="module" src="/islands.js" nonce="{{cspNonce}}"></script>
+  </if>
 </body>
 </html>
