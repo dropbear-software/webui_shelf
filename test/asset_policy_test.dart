@@ -9,6 +9,10 @@ void main() {
         isTrue,
       );
       expect(
+        isImmutableWebUIAsset('/_webui/packs/shared.0123456789abcdef.json'),
+        isTrue,
+      );
+      expect(
         isImmutableWebUIAsset(
           '/nested/_webui/packs/shell.fedcba9876543210.json?v=1#top',
         ),
@@ -69,6 +73,10 @@ void main() {
         'user-card.00000042a1b2c3d4.webui.js', // missing components/ parent
         'other/user-card.00000042a1b2c3d4.webui.js',
         'packs/home-page.0123456789abcdef.json', // missing _webui/ grandparent
+        '/_webui/packs/shared.json', // unhashed shared pack
+        '/_webui/packs/shared.0123456789abcde.json', // 15 hex chars
+        '/_webui/packs/shared.0123456789abcdef0.json', // 17 hex chars
+        '/_webui/packs/shared.0123456789ABCDEF.json', // uppercase hex
         'lazy.webui.js',
         'index.js',
         'protocol.bin',

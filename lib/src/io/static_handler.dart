@@ -32,8 +32,8 @@ final RegExp _versionedSharedObjectPattern = RegExp(r'\.so(\..+)?$');
 ///   non-`GET`/`HEAD` verbs, malformed percent-encoding, inner symlinks,
 ///   Windows NTFS 8.3 short-name aliases, dotfiles (unless [allowWellKnown] is
 ///   `true` for leading `.well-known`), `protocol.bin`, `sdk.json`, native
-///   libraries, `lazy.webui.js`, `*.d.ts`, and `*.map` (unless
-///   [serveSourceMaps] is `true`).
+///   libraries, `lazy.webui.js`, `lazy.*.webui.js`, `*.ssr.mjs`, `*.d.ts`,
+///   `*.d.mts`, `*.d.cts`, and `*.map` (unless [serveSourceMaps] is `true`).
 /// - Attaches `X-Content-Type-Options: nosniff` and either
 ///   [webuiImmutableCacheControl] (for content-addressed WebUI packs, component
 ///   chunks, hashed stylesheets, and [immutableAssets]) or
@@ -235,7 +235,11 @@ bool isAllowedWebUIStaticSegments(
     if (_blockedExactLowerFileNames.contains(lower)) {
       return false;
     }
-    if (lower.endsWith('.d.ts') ||
+    if ((lower.startsWith('lazy.') && lower.endsWith('.webui.js')) ||
+        lower.endsWith('.ssr.mjs') ||
+        lower.endsWith('.d.ts') ||
+        lower.endsWith('.d.mts') ||
+        lower.endsWith('.d.cts') ||
         lower.endsWith('.a') ||
         lower.endsWith('.dylib') ||
         lower.endsWith('.dll') ||

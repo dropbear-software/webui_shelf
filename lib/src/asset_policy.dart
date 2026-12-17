@@ -16,7 +16,9 @@ final RegExp _hashedCssFileNamePattern = RegExp(
 /// Mirrors `isImmutableAssetPath` in upstream `@microsoft/webui`
 /// (`packages/webui/src/http.ts`):
 /// 1. Normalized membership in [immutableAssets].
-/// 2. Lazy template packs: `.../_webui/packs/<owner>.<16-lower-hex>.json`.
+/// 2. Lazy template packs: `.../_webui/packs/<owner>.<16-lower-hex>.json`
+///    (including `v3.6.0` deduplicated `_webui/packs/shared.<16-lower-hex>.json`
+///    packs).
 /// 3. Hashed component chunks: `.../components/<stem>.<16-lower-hex>.webui.js`.
 /// 4. Hashed WebUI stylesheets: `<name>.<8-lower-hex>.webui.css`.
 bool isImmutableWebUIAsset(

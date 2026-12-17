@@ -92,8 +92,20 @@ void main() {
       writeDistFile('webui_ffi.dll.lib', <int>[1, 2]);
       writeDistFile('webui_ffi.pdb', <int>[1, 2]);
       writeDistFile('lazy.webui.js', 'export {};'.codeUnits);
+      writeDistFile('lazy.index.webui.js', 'export {};'.codeUnits);
+      writeDistFile('lazy.admin-shell.webui.js', 'export {};'.codeUnits);
       writeDistFile('lazy.webui.d.ts', 'export {};'.codeUnits);
+      writeDistFile(
+        'protocol.ssr.mjs',
+        'export function render() {}'.codeUnits,
+      );
+      writeDistFile('index.ssr.mjs', 'export function render() {}'.codeUnits);
+      writeDistFile(
+        'protocol.ssr.d.mts',
+        'export declare function render(): string;'.codeUnits,
+      );
       writeDistFile('types.d.ts', 'export type T = 1;'.codeUnits);
+      writeDistFile('types.d.cts', 'export type T = 1;'.codeUnits);
       writeDistFile('projection.json', '{}'.codeUnits);
       writeDistFile('webui-projection.json', '{}'.codeUnits);
       writeDistFile('.env', 'SECRET=1'.codeUnits);
@@ -136,8 +148,22 @@ void main() {
         '/webui_ffi.dll.lib',
         '/webui_ffi.pdb',
         '/lazy.webui.js',
+        '/lazy.index.webui.js',
+        '/LAZY.INDEX.WEBUI.JS',
+        '/%6cazy.index.webui.js',
+        '/lazy.admin-shell.webui.js',
         '/lazy.webui.d.ts',
+        '/protocol.ssr.mjs',
+        '/PROTOCOL.SSR.MJS',
+        '/protocol%2essr.mjs',
+        '/index.ssr.mjs',
+        '/protocol.ssr.d.mts',
+        '/PROTOCOL.SSR.D.MTS',
+        '/protocol.ssr.%64.mts',
         '/types.d.ts',
+        '/types.d.cts',
+        '/TYPES.D.CTS',
+        '/types.%64.cts',
         '/projection.json',
         '/webui-projection.json',
         '/.env',
@@ -243,8 +269,16 @@ void main() {
         '{"templates":{}}'.codeUnits,
       );
       writeDistFile(
+        '_webui/packs/shared.0123456789abcdef.json',
+        '{"templates":{}}'.codeUnits,
+      );
+      writeDistFile(
         'components/metric-card.0123456789abcdef.webui.js',
         'export class MetricCard {}'.codeUnits,
+      );
+      writeDistFile(
+        'components/lazy-card.0123456789abcdef.webui.js',
+        'export class LazyCard {}'.codeUnits,
       );
       writeDistFile(
         'styles.1234abcd.webui.css',
@@ -255,6 +289,10 @@ void main() {
         'metric-card.webui.js',
         "import './components/metric-card.0123456789abcdef.webui.js';"
             .codeUnits,
+      );
+      writeDistFile(
+        'lazy-card.webui.js',
+        "import './components/lazy-card.0123456789abcdef.webui.js';".codeUnits,
       );
       writeDistFile('index.js', 'console.log("app");'.codeUnits);
       writeDistFile('module.mjs', 'export default 42;'.codeUnits);
@@ -268,7 +306,9 @@ void main() {
       // Immutable assets.
       for (final immutableUrl in <String>[
         '/_webui/packs/app.0123456789abcdef.json',
+        '/_webui/packs/shared.0123456789abcdef.json',
         '/components/metric-card.0123456789abcdef.webui.js',
+        '/components/lazy-card.0123456789abcdef.webui.js',
         '/styles.1234abcd.webui.css',
         '/vendor/runtime.js',
       ]) {
@@ -285,7 +325,11 @@ void main() {
       }
 
       // Mutable entrypoints + conditional ETag -> 304 Not Modified.
-      for (final mutableUrl in <String>['/metric-card.webui.js', '/index.js']) {
+      for (final mutableUrl in <String>[
+        '/metric-card.webui.js',
+        '/lazy-card.webui.js',
+        '/index.js',
+      ]) {
         final res = await staticHandler(
           Request('GET', Uri.parse('http://localhost$mutableUrl')),
         );
