@@ -1,17 +1,27 @@
 :root {
   color-scheme: light dark;
+  --accent: light-dark(#244bc5, #7ba4ff);
+  --surface: light-dark(#ffffff, #151e30);
+  --border: light-dark(#d5dbea, #2a3752);
+  --muted: light-dark(#46536b, #9aa8c2);
   --defer-fg: light-dark(#172033, #e6edf7);
   --defer-bg: light-dark(#f7f8fb, #0d131f);
-  --defer-accent: light-dark(#244bc5, #7ba4ff);
-  --defer-surface: light-dark(#ffffff, #151e30);
-  --defer-border: light-dark(#d5dbea, #2a3752);
-  --defer-muted: light-dark(#46536b, #9aa8c2);
+  --defer-accent: var(--accent);
+  --defer-surface: var(--surface);
+  --defer-border: var(--border);
+  --defer-muted: var(--muted);
   --skeleton-tone: color-mix(in oklab, var(--defer-surface) 88%, var(--defer-fg));
   --skeleton-highlight: color-mix(
     in oklab,
     var(--defer-surface) 76%,
     var(--defer-fg)
   );
+}
+
+body {
+  margin: 0;
+  color: var(--defer-fg);
+  background: var(--defer-bg);
 }
 
 .defer-page {
