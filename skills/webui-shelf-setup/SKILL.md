@@ -93,7 +93,7 @@ Add `.dart_tool/`, `.webui/`, `build/`, `dist/`, and `web/node_modules/` to `.gi
        "@microsoft/webui": "3.6.0",
        "@microsoft/webui-delivery": "3.6.0",
        "@microsoft/webui-framework": "3.6.0",
-       "esbuild": "^0.25.0",
+       "esbuild": "0.25.12",
        "typescript": "^5.8.0"
      },
      "allowScripts": {
