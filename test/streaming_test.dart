@@ -458,6 +458,40 @@ void main() {
           abandonedState.completeError(StateError('late orphan'));
           await Future<void>.delayed(const Duration(milliseconds: 20));
 
+          // 1b. Async onBoundary itself times out before returning a Future-bearing
+          //     BoundaryResolution; late inner Future rejection is swallowed cleanly.
+          diagnostics.clear();
+          final releaseLateOnBoundary = Completer<void>();
+          final lateInnerAfterTimeout = Completer<RenderState>();
+          final lateHandlerHtml = await d1
+              .streamHtml(
+                Request('GET', Uri.parse('http://localhost/stream')),
+                resolveTimeout: const Duration(milliseconds: 25),
+                onBoundary: (_) async {
+                  await releaseLateOnBoundary.future;
+                  return BoundaryResolution.defer(lateInnerAfterTimeout.future);
+                },
+                onBoundaryFallback: (_, error, _) {
+                  expect(error, isA<TimeoutException>());
+                  return RenderState.fromMap(const <String, Object?>{
+                    'status': 'handler-timeout-fallback',
+                  });
+                },
+              )
+              .readAsString();
+          expect(
+            lateHandlerHtml,
+            contains('"status":"handler-timeout-fallback"'),
+          );
+          expect(diagnostics.single, isA<WebUIBoundaryFallbackDiagnostic>());
+
+          releaseLateOnBoundary.complete();
+          await Future<void>.delayed(Duration.zero);
+          lateInnerAfterTimeout.completeError(
+            StateError('late inner rejection after onBoundary timeout'),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+
           // 2. Parked deferred future rejects early while Phase 1 awaits a slow inline boundary:
           //    with onBoundaryFallback, recovers at body_end and skips updates!
           diagnostics.clear();
@@ -894,6 +928,49 @@ void main() {
       expect(limiter.activeStreams, equals(0));
       expect(diagnostics.single, isA<WebUIWriteStallTimeoutDiagnostic>());
       await stallSub.cancel();
+
+      // 2b. Final-chunk write stall while controller.close() is draining still
+      //     evicts after maxPauseDuration and releases WebUIStreamLimiter!
+      diagnostics.clear();
+      final finalChunkLimiter = WebUIStreamLimiter(maxConcurrentStreams: 1);
+      final finalChunkLimitedHandler = const Pipeline()
+          .addMiddleware(finalChunkLimiter.middleware)
+          .addHandler(
+            (req) => delivery.streamHtml(
+              req,
+              maxPauseDuration: const Duration(milliseconds: 45),
+              onBoundary: (_) =>
+                  const BoundaryResolution.inline(RenderState.empty()),
+            ),
+          );
+
+      final finalStallRes = await finalChunkLimitedHandler(
+        Request('GET', Uri.parse('http://localhost/stream')),
+      );
+      expect(finalChunkLimiter.activeStreams, equals(1));
+      late final StreamSubscription<List<int>> finalStallSub;
+      finalStallSub = finalStallRes.read().listen((chunk) {
+        if (utf8.decode(chunk).contains('<!-- [99,4,0,{}] -->')) {
+          finalStallSub.pause();
+        }
+      });
+      addTearDown(finalStallSub.cancel);
+
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(renderer.activeOpenSessions, equals(0));
+      expect(finalChunkLimiter.activeStreams, equals(0));
+      expect(diagnostics.single, isA<WebUIWriteStallTimeoutDiagnostic>());
+
+      final nextAdmittedRes = await finalChunkLimitedHandler(
+        Request('GET', Uri.parse('http://localhost/stream')),
+      );
+      expect(nextAdmittedRes.statusCode, equals(200));
+      expect(
+        await nextAdmittedRes.readAsString(),
+        contains('<!-- [99,4,0,{}] -->'),
+      );
+      expect(finalChunkLimiter.activeStreams, equals(0));
+      await finalStallSub.cancel();
 
       // 3. Client disconnect cancels active updates subscription and emits WebUIClientDisconnectedDiagnostic.
       diagnostics.clear();

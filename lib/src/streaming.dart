@@ -873,6 +873,7 @@ Response buildStreamHtmlResponse({
               rawOutcome,
               timeout: remainingBudget(watch),
               abortFuture: abortCompleter.future,
+              onLateValue: _ignoreResolutionFutures,
             );
           }
         } on _StreamAbortedSignal {
@@ -1032,8 +1033,6 @@ Response buildStreamHtmlResponse({
     } catch (error, stackTrace) {
       triggerFatalAbort(error, stackTrace);
     } finally {
-      pauseTimer?.cancel();
-      pauseTimer = null;
       if (!abortCompleter.isCompleted) {
         abortCompleter.complete();
       }
@@ -1044,10 +1043,15 @@ Response buildStreamHtmlResponse({
       session?.close();
       notifyPhase2();
       if (!isAborted() && !hasFatalError && !controller.isClosed) {
-        await controller.close();
+        await Future.any<void>(<Future<void>>[
+          controller.close(),
+          streamDoneCompleter.future,
+        ]);
       } else if (!controller.isClosed) {
         unawaited(controller.close());
       }
+      pauseTimer?.cancel();
+      pauseTimer = null;
       completeStreamDone();
     }
   }
@@ -1059,6 +1063,9 @@ Response buildStreamHtmlResponse({
       });
     },
     onPause: () {
+      if (isAborted() || hasFatalError || streamDoneCompleter.isCompleted) {
+        return;
+      }
       resumeCompleter ??= Completer<void>();
       for (final handle in activeUpdateHandles) {
         handle.pauseForController();
@@ -1066,7 +1073,7 @@ Response buildStreamHtmlResponse({
       pauseTimer ??= capturedZone.run(
         () => Timer(effectiveMaxPause, () {
           pauseTimer = null;
-          if (isAborted() || isCompletedNormally || hasFatalError) {
+          if (isAborted() || hasFatalError || streamDoneCompleter.isCompleted) {
             return;
           }
           isWriteStallAborted = true;
@@ -1345,21 +1352,34 @@ Future<T> _raceWithTimeoutAndAbort<T>(
   Future<T> work, {
   required Duration? timeout,
   required Future<void> abortFuture,
+  void Function(T value)? onLateValue,
 }) {
-  final completer = Completer<T>();
+  // Null out `pending` upon first settlement so the listener retained on
+  // `abortFuture` for the remainder of the stream does not pin earlier
+  // boundaries' `Completer`s or resolved `RenderState` payloads in memory.
+  Completer<T>? pending = Completer<T>();
+  final resultFuture = pending.future;
   Timer? timer;
 
   void finishWithValue(T value) {
     timer?.cancel();
-    if (!completer.isCompleted) {
-      completer.complete(value);
+    timer = null;
+    final active = pending;
+    if (active != null) {
+      pending = null;
+      active.complete(value);
+    } else {
+      onLateValue?.call(value);
     }
   }
 
   void finishWithError(Object error, StackTrace stackTrace) {
     timer?.cancel();
-    if (!completer.isCompleted) {
-      completer.completeError(error, stackTrace);
+    timer = null;
+    final active = pending;
+    if (active != null) {
+      pending = null;
+      active.completeError(error, stackTrace);
     }
   }
 
@@ -1367,8 +1387,11 @@ Future<T> _raceWithTimeoutAndAbort<T>(
 
   if (timeout != null) {
     timer = Timer(timeout, () {
-      if (!completer.isCompleted) {
-        completer.completeError(
+      timer = null;
+      final active = pending;
+      if (active != null) {
+        pending = null;
+        active.completeError(
           TimeoutException(
             'Boundary resolution exceeded resolveTimeout ($timeout).',
             timeout,
@@ -1381,12 +1404,15 @@ Future<T> _raceWithTimeoutAndAbort<T>(
 
   abortFuture.whenComplete(() {
     timer?.cancel();
-    if (!completer.isCompleted) {
-      completer.completeError(const _StreamAbortedSignal(), StackTrace.empty);
+    timer = null;
+    final active = pending;
+    if (active != null) {
+      pending = null;
+      active.completeError(const _StreamAbortedSignal(), StackTrace.empty);
     }
   });
 
-  return completer.future;
+  return resultFuture;
 }
 
 Future<void> _yieldToEventQueue() {
