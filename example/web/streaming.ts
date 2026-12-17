@@ -7,8 +7,12 @@ startStreaming({
   spans: streamingSpans,
   styles: streamingStyles,
   staticHosts: streamingStaticHosts(() =>
-    import('@microsoft/webui-framework/static-hosts.js').then((m) =>
-      m.staticHosts(),
-    ),
+    Promise.all([
+      import('@microsoft/webui-framework/styles/style.js'),
+      import('@microsoft/webui-framework/static-hosts.js'),
+    ]).then(([{ inlineStyles }, { staticHosts }]) => {
+      inlineStyles();
+      staticHosts();
+    }),
   ),
 });

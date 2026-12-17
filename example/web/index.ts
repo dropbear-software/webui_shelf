@@ -15,10 +15,22 @@ startRuntime({
   staticHosts,
 });
 
-const router = new WebUIRouter();
-router.start({
-  boundaries: routeBoundaries,
-  cache: navigationCache(),
-  excludePaths: ['/stream', '/stream/live', '/stream/defer'],
-  transitions: viewTransitions,
-});
+const EXCLUDE_PATHS = ['/stream', '/stream/live', '/stream/defer'];
+const isStreamingOrExcluded =
+  document.querySelector('meta[name="webui-streaming"][content="1"]') !==
+    null ||
+  EXCLUDE_PATHS.some(
+    (path) =>
+      window.location.pathname === path ||
+      window.location.pathname.startsWith(`${path}/`),
+  );
+
+if (!isStreamingOrExcluded) {
+  const router = new WebUIRouter();
+  router.start({
+    boundaries: routeBoundaries,
+    cache: navigationCache(),
+    excludePaths: EXCLUDE_PATHS,
+    transitions: viewTransitions,
+  });
+}
