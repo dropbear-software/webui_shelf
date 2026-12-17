@@ -154,6 +154,94 @@ Handler buildExampleHandler({
         ),
       );
 
+  Stream<RenderState> liveCpuUpdates() async* {
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'reading': 'CPU: 24% (tick 1)',
+    });
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'reading': 'CPU: 19% (nominal)',
+    });
+  }
+
+  Stream<RenderState> liveMemUpdates() async* {
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'reading': 'Memory: 412 MB (tick 1)',
+      'count': 2,
+    });
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'reading': 'Memory: 428 MB (steady)',
+      'count': 3,
+    });
+  }
+
+  final streamDeferHandler = const Pipeline()
+      .addMiddleware(limiter.middleware)
+      .addHandler((Request request) {
+        final liveInitialReady = Completer<void>();
+        var readyCount = 0;
+        void markLiveReady() {
+          readyCount++;
+          if (readyCount >= 2 && !liveInitialReady.isCompleted) {
+            liveInitialReady.complete();
+          }
+        }
+
+        return delivery.streamHtml(
+          request,
+          initialState: RenderState.fromMap(<String, Object?>{
+            ...htmlShellState(request),
+            'deferStream': true,
+            'title': 'Out-of-Order Stream — webui_shelf',
+            'pageTitle': 'Out-of-Order DPU Boundary Stream',
+            'shellSummary': 'Shell Summary Ready from Retained Initial State',
+          }),
+          onBoundary: (boundary) => switch (boundary.name) {
+            'fast-cache' => BoundaryResolution.inline(
+              RenderState.fromMap(const <String, Object?>{
+                'fastCache': 'Fast Cache Hit — Zero Template Patch Overhead',
+              }),
+            ),
+            'shell-summary' => const BoundaryResolution.inlineCurrent(),
+            'slow-report' => BoundaryResolution.defer(
+              Future<RenderState>(() async {
+                await liveInitialReady.future;
+                await Future<void>.delayed(Duration.zero);
+                await pauseStep();
+                return RenderState.fromMap(const <String, Object?>{
+                  'slowReport': 'Quarterly Analytics Report Complete',
+                });
+              }),
+            ),
+            'live-cpu' => BoundaryResolution.updatable(
+              Future<RenderState>(() async {
+                await pauseStep();
+                markLiveReady();
+                return RenderState.fromMap(const <String, Object?>{
+                  'reading': 'CPU: 31% (connected)',
+                });
+              }),
+              updates: liveCpuUpdates(),
+            ),
+            'live-mem' => BoundaryResolution.updatable(
+              Future<RenderState>(() async {
+                await pauseStep();
+                markLiveReady();
+                return RenderState.fromMap(const <String, Object?>{
+                  'reading': 'Memory: 396 MB (connected)',
+                  'count': 1,
+                });
+              }),
+              updates: liveMemUpdates(),
+            ),
+            _ => const BoundaryResolution.inline(RenderState.empty()),
+          },
+        );
+      });
+
   final notFoundCascade = Cascade(statusCodes: const <int>[404])
       .add(createWebUIStaticHandler(publicDir))
       .add(
@@ -181,7 +269,8 @@ Handler buildExampleHandler({
     ..head('/users/<id>', userHandler)
     ..get('/users/<id>', userHandler)
     ..all('/stream', streamFinalHandler)
-    ..all('/stream/live', streamLiveHandler);
+    ..all('/stream/live', streamLiveHandler)
+    ..all('/stream/defer', streamDeferHandler);
 
   var pipeline = const Pipeline();
   if (enableLogging) {
