@@ -1,12 +1,12 @@
 ---
 name: webui-shelf-ui-authoring
 description: >-
-  Use when authoring, editing, or reviewing Microsoft WebUI frontend files
-  (.html, .css, .ts) in a package:webui_shelf project. Covers loading the
+  Use when authoring, editing, or reviewing Microsoft WebUI v3.6.0 frontend
+  files (.html, .css, .ts) in a package:webui_shelf project. Covers loading the
   version-matched offline reference via webui reference --path, HTML-first
   templates, scriptless vs WebUIElement islands, Light vs Shadow DOM,
-  directives (<if>, <for>, <route>, <outlet>, <boundary>), CSS strategies, and
-  webui --format json build validation.
+  directives (<if>, <for>, <route>, <outlet>, <boundary>, <fallback>), opt-in
+  startRuntime/startStreaming capabilities, and webui --format json validation.
 ---
 
 # Canonical Microsoft WebUI Frontend Authoring
@@ -15,8 +15,10 @@ description: >-
 
 The `webui` CLI embeds the full version-matched WebUI authoring reference and `docs/` guides offline inside the binary itself. Before authoring non-trivial templates or components:
 
-1. Check if `webui` is on `PATH` and materialize the project-matched offline guides:
+1. Materialize the project-matched offline guides from `web/node_modules/.bin/webui` (or `webui` if installed globally on `PATH`):
    ```sh
+   npx --prefix web webui reference --path
+   # Or when `webui` is on PATH:
    webui reference --path
    ```
 2. If that command succeeds, read the printed `.../reference/ai.md` file first, then open only the topic guides in the adjacent `docs/` directory needed for your task (such as `learn/directives/`, `learn/interactivity.md`, `build/hydration.md`, `build/routing.md`, or `reference/best-practices.md`).
@@ -25,16 +27,16 @@ The `webui` CLI embeds the full version-matched WebUI authoring reference and `d
 ## Three Non-Negotiable WebUI Laws
 
 1. **The `.html` template is the entire UI structure:**
-   - Express conditionals with `<if condition="...">`, lists with `<for each="item in items" key="id">`, layouts with `<route>` + `<outlet />`, and progressive checkpoints with `<boundary name="...">`.
+   - Express conditionals with `<if condition="...">`, lists with `<for each="item in items" key="{{item.id}}">`, layouts with `<route>` + `<outlet />`, and progressive checkpoints with `<boundary name="...">` (plus optional `<fallback>` in entry-document scope).
    - **Never** call `document.createElement()`, `innerHTML`, `insertAdjacentHTML()`, `appendChild()`, or `DOMParser` in JavaScript to construct UI.
 2. **All styling, theming, and animation live in `.css`:**
    - Use `color-scheme: light dark` and `light-dark(...)` custom properties, CSS transitions/animations, and `@media (prefers-reduced-motion: reduce)` whenever motion is used.
    - **Never** mutate `element.style.*`, `classList`, `setAttribute('style', ...)`, or `adoptedStyleSheets` in TypeScript. Toggle state via data or boolean attributes in HTML (`?data-active="{{isActive}}"`) and match them in CSS (`button[data-active] { ... }`).
 3. **Start scriptless; add `.ts` only for browser behavior:**
    - Place each custom element in `web/<tag-name>/<tag-name>.html` (with optional `<tag-name>.css`). Component tag names must contain a hyphen.
-   - Layouts, server-rendered pages, error views, and display cards (`app-shell`, `home-page`, `user-page`, `route-error`, `metric-card`) require **no `.ts` file**. The compiler registers dormant hosts automatically for soft navigation.
-   - Create `<tag-name>.ts` (`extends WebUIElement`) **only** when the component handles `@event` bindings, accesses an imperative browser API via `w-ref="{el}"` (`dialogEl.showModal()`, `inputEl.focus()`), performs client `fetch()`, or mutates reactive `@observable` / `@attr` fields.
-   - Do **not** mirror server-only display text into `@observable` fields. Only declare `@observable` or `@attr` for fields read or written by TypeScript.
+   - Layouts, server-rendered pages, error views, and display cards (`app-shell`, `home-page`, `user-page`, `route-error`, `metric-card`) require **no `.ts` file**.
+   - Create `<tag-name>.ts` (`extends WebUIElement`) **only** when the component handles `@event` bindings, accesses an imperative browser API via `w-ref="{el}"` (`dialogEl.showModal()`, `inputEl.focus()`), performs client `fetch()`, or mutates/receives reactive `@observable` / `@attr` fields (including live `session.update` streaming patches).
+   - In WebUI `v3.6.0`, `<for>` skips unchanged row object references via `Object.is(prevItem, nextItem)` — always replace modified row objects immutably (`this.items = this.items.map(it => it.id === id ? { ...it, done: true } : it)`).
 
 ## Light DOM vs. Shadow DOM
 
@@ -49,6 +51,7 @@ The `webui` CLI embeds the full version-matched WebUI authoring reference and `d
         <a href="/">Home</a>
         <a href="/users/42">Profile</a>
         <a href="/stream">Stream</a>
+        <a href="/stream/defer">Out-of-Order</a>
       </nav>
     </header>
     <main id="main" class="route-surface" tabindex="-1">
@@ -56,17 +59,16 @@ The `webui` CLI embeds the full version-matched WebUI authoring reference and `d
     </main>
   </template>
   ```
-- `:host`, `:host-context`, `::slotted`, and `<slot>` are compile-time errors in Light DOM components.
+- `:host`, `:host-context`, `::slotted`, and runtime `<slot>` are compile-time errors in regular Light DOM components; wrap a scriptless Light DOM primitive in `<template w-inline>` (or `<template w-inline="host">`) when you need compile-time static `<slot>` projection without Shadow DOM.
 
-## Document Entry (`index.html`), CSP3 Styles, & Split Browser Entries
+## Document Entry (`index.html`), `<boundary>` Scope & `v3.6.0` Split Browser Entries
 
-### Critical CSP3 Rule for `index.html`
+### Critical CSP3 & `<boundary>` Placement Rules for `index.html`
 
-- **Never author `<style nonce="{{cspNonce}}">` inside `index.html`.** WebUI's parser treats authored `<style>` blocks in `index.html` as raw verbatim HTML and does **not** evaluate `{{...}}` attribute bindings on `<style>`, leaving literal `nonce="{{cspNonce}}"` in the DOM and failing `webuiCspMiddleware`'s `style-src-elem 'self' 'nonce-<N>'` policy.
-- Put document-root rules (such as `::view-transition-old(page-content)` and `::view-transition-new(page-content)`) in an external stylesheet (`web/transitions.css` -> `<link rel="stylesheet" href="/transitions.css">`), and put component styles (including `.route-surface { view-transition-name: page-content; }`) in paired `<tag>.css` files where `libwebui_ffi` and `@microsoft/webui-framework` stamp the request nonce automatically.
-- `nonce="{{cspNonce}}"` **is** evaluated as a dynamic attribute binding on `<script>` tags in `index.html`.
+- **Never author `<style nonce="{{cspNonce}}">` inside `index.html`.** WebUI's parser treats authored `<style>` blocks in `index.html` as raw verbatim HTML and does **not** evaluate `{{...}}` attribute bindings on `<style>`, failing `webuiCspMiddleware`'s `style-src-elem 'self' 'nonce-<N>'` policy. Put document-root rules in an external stylesheet (`<link rel="stylesheet" href="/transitions.css">`), and put component styles in paired `<tag>.css` files. `nonce="{{cspNonce}}"` **is** evaluated on `<script>` tags in `index.html`.
+- **Entry-document vs. component `<boundary>` scope:** Out-of-order deferral (`<fallback>` and boolean `defer`) is allowed only in an entry-document HTML parent outside ShadowRoots and enclosing component spans (entry `<body>` or entry `<if>`). Authoring `<fallback>` or `defer` inside a component template or ShadowRoot fails `webui build` with `boundary-not-deferrable`; component-owned `<boundary>` slots (without `<fallback>` or `defer`) stream sequentially in order.
 
-### Canonical `web/index.html`, `web/streaming.ts`, and `web/index.ts`
+### Canonical `web/index.html`, `web/streaming.ts`, and `web/index.ts` (`v3.6.0`)
 
 ```html
 <!-- web/index.html -->
@@ -81,24 +83,51 @@ The `webui` CLI embeds the full version-matched WebUI authoring reference and `d
   <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
 </head>
 <body>
-  <route path="/" component="app-shell">
-    <route path="" component="home-page" exact />
-    <route path="users/:id" component="user-page" error="route-error" exact />
-  </route>
-  <route path="/stream" component="stream-page" exact />
+  <if condition="!deferStream">
+    <route path="/" component="app-shell">
+      <route path="" component="home-page" exact />
+      <route path="users/:id" component="user-page" error="route-error" exact />
+    </route>
+    <route path="/stream" component="stream-page" exact />
+  </if>
+  <if condition="deferStream">
+    <main id="main">
+      <boundary name="slow-report">
+        <fallback><div aria-busy="true">Loading report…</div></fallback>
+        <metric-card label="{{slowReport}}"></metric-card>
+      </boundary>
+    </main>
+  </if>
   <script type="module" src="/index.js" nonce="{{cspNonce}}"></script>
 </body>
 </html>
 ```
 
 ```ts
-// web/streaming.ts — Early <head> async coordinator entry ONLY
-import '@microsoft/webui-framework/streaming.js';
+// web/streaming.ts — Early <head> async coordinator entry (opt-in capabilities)
+import { startStreaming } from '@microsoft/webui-framework/streaming-runtime.js';
+import { streamingSpans } from '@microsoft/webui-framework/streaming/spans.js';
+import { streamingStaticHosts } from '@microsoft/webui-framework/streaming/static-hosts.js';
+import { streamingStyles } from '@microsoft/webui-framework/streaming/styles.js';
+
+// Omit `spans` if <boundary> is only in entry-document HTML; omit `styles` for
+// --css link / external <head> CSS; omit `staticHosts` if no scriptless hosts stream.
+startStreaming({
+  spans: streamingSpans,
+  styles: streamingStyles,
+  staticHosts: streamingStaticHosts(() =>
+    import('@microsoft/webui-framework/static-hosts.js').then((m) =>
+      m.staticHosts(),
+    ),
+  ),
+});
 ```
 
 ```ts
 // web/index.ts — Parser-deferred end-of-<body> runtime & router entry
 import { startRuntime } from '@microsoft/webui-framework/runtime.js';
+import { staticHosts } from '@microsoft/webui-framework/static-hosts.js';
+import { inlineStyles } from '@microsoft/webui-framework/styles/style.js';
 import {
   WebUIRouter,
   navigationCache,
@@ -107,14 +136,19 @@ import {
 } from '@microsoft/webui-delivery/router.js';
 import './app-counter/app-counter.js';
 
-// Automatically installs Link, Style, and Module CSS support — do not import styles.js separately.
-startRuntime();
+// Match `styles` to your `webui build --css` flag (`inlineStyles` for `--css style`,
+// `linkStyles` from `styles/link.js` for `--css link`, `moduleStyles` for `--css module`),
+// and pass `staticHosts` when routes render scriptless components.
+startRuntime({
+  styles: inlineStyles,
+  staticHosts,
+});
 
 const router = new WebUIRouter();
 router.start({
   boundaries: routeBoundaries,
   cache: navigationCache(),
-  excludePaths: ['/stream'],
+  excludePaths: ['/stream', '/stream/live', '/stream/defer'],
   transitions: viewTransitions,
 });
 ```
@@ -144,10 +178,11 @@ AppCounter.define('app-counter');
 
 ## Validate Every Authoring Change
 
-After editing any `.html`, `.css`, or `.ts` file under `web/`, validate with machine-readable JSON diagnostics before running the Dart server:
+After editing any `.html`, `.css`, or `.ts` file under `web/`, validate both template compilation and TypeScript types before running the Dart server:
 
 ```sh
-webui --format json build web --out dist/protocol.bin --plugin webui --css style
+npx --prefix web webui --format json build web --out dist/protocol.bin --plugin webui --css style
+npx --prefix web tsc --noEmit -p web/tsconfig.json
 ```
 
-Read [references/authoring-cheatsheet.md](references/authoring-cheatsheet.md) for the complete directive grammar, `<if>` truthiness rules, `<for>` attribute-passing rules, `@observable` collection updates, and pre-flight checklist.
+Read [references/authoring-cheatsheet.md](references/authoring-cheatsheet.md) for the complete directive grammar, `<if>` truthiness rules, `<for>` immutable row replacement, `@observable` updates, and pre-flight checklist.

@@ -1,4 +1,4 @@
-# WebUI Template, Directive, & Component Cheatsheet
+# WebUI `v3.6.0` Template, Directive, & Component Cheatsheet
 
 ## 1. Bindings & Attributes
 
@@ -18,7 +18,7 @@
 - **No mixed `&&` and `||` or parentheses `(...)` in `<if condition="...">`:** Split mixed logic into nested `<if>` elements; at most 5 logical operators per condition.
 - **Non-braced `w-ref="el"` fails the build:** Always write `w-ref="{el}"`.
 
-## 2. `<if>` Truthiness & Lazy Regions
+## 2. `<if>` Truthiness, Lazy Regions & `<template w-inline>`
 
 Unlike JavaScript, **empty arrays `[]` and empty objects `{}` are falsy** in WebUI on both the Rust server and browser runtime:
 
@@ -29,13 +29,14 @@ Unlike JavaScript, **empty arrays `[]` and empty objects `{}` are falsy** in Web
 | `false`, `0`, `""`, `null`, missing key, `[]`, `{}` | **No** |
 
 - **Supported operators in `condition`:** `path`, `!path`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&` (alone), `||` (alone).
-- **Deferred `<if lazy>` packs:** `<if condition="showDetails" lazy>` defers template/style payloads into `_webui/packs/<owner>.<hash>.json` (served as immutable by `createWebUIStaticHandler`) and requires importing `@microsoft/webui-framework/lazy.js` in the browser entry.
+- **Deferred `<if lazy>` packs (`v3.6.0`):** `<if condition="showDetails" lazy>` defers template/style payloads into `_webui/packs/<owner>.<16-lower-hex>.json` and deduplicated `_webui/packs/shared.<16-lower-hex>.json` packs (both served as immutable by `createWebUIStaticHandler`, while bundler-only `lazy.webui.js` and owner-split `lazy.<owner>.webui.js` sidecars are blocked with `404`), and requires importing `@microsoft/webui-framework/lazy.js` in the browser entry.
+- **Compile-time Light DOM `<slot>` (`<template w-inline>`):** Wrap a scriptless Light DOM primitive in `<template w-inline>` (or `<template w-inline="host">`) to project static `<slot>` / `<slot name="...">` children at build time with zero Shadow DOM or custom-element registration.
 
-## 3. `<for>` Repeats & Child Component Scope
+## 3. `<for>` Repeats, Keys & `Object.is` Row Identity
 
 ```html
 <ul>
-  <for each="item in items" key="id">
+  <for each="item in items" key="{{item.id}}">
     <li>
       <item-row item-id="{{item.id}}" label="{{item.label}}"></item-row>
     </li>
@@ -43,32 +44,33 @@ Unlike JavaScript, **empty arrays `[]` and empty objects `{}` are falsy** in Web
 </ul>
 ```
 
-- Always provide a stable `key` property name (`key="id"`).
+- Always provide a stable unique key (`key="{{item.id}}"` or property name `key="id"`).
+- **Immutable row replacement (`v3.6.0`):** `<for>` skips re-evaluating rows when `Object.is(prevItem, nextItem)` is `true`. Never mutate `item.done = true` in place before `this.items = [...this.items]`; replace the changed row object (`this.items = this.items.map(it => it.id === id ? { ...it, done: true } : it)`).
 - **Child custom elements inside `<for>` do NOT inherit loop variables implicitly** — pass needed fields explicitly as attributes on the child element (`label="{{item.label}}"`).
 - **Never place `<boundary>` inside a `<for>` body** (rejected with `boundary-in-repeat`). Wrap the entire `<for>` inside one `<boundary>` instead.
 
-## 4. `<route>` & `<outlet />` Rules
+## 4. `<route>`, `<outlet />` & `<boundary>` Scope Rules
 
-- Child `<route path="...">` paths inside a parent `<route>` are **relative** (no leading `/`: `""`, `"users/:id"`).
+- Child `<route path="...">` paths inside a parent `<route>` are **relative** (no leading `/`: `""`, `"users/:id"`). Every `<route>` requires `component="..."`.
 - Add `exact` on every leaf `<route>` (routes without `<outlet />`); **omit** `exact` on parent routes that render `<outlet />`.
 - Query parameters are **deny-by-default**: declare `query="tab,filter"` on `<route>` and `@attr tab = ''` on the component to receive `?tab=...`.
 - `pending="loading-card"` (>150 ms threshold) and `error="route-error"` are validated at build time and require `boundaries: routeBoundaries` in `router.start(...)`.
-- **Streaming route rule:** Never nest a `<boundary>`-bearing route inside a boundary-free `<outlet />` parent shell; declare streaming routes as top-level spanning routes (`<route path="/stream" component="stream-page" exact />`) and add `excludePaths: ['/stream']` to `router.start(...)`.
+- **Component-scoped vs. entry-document streaming:** Declare component-scoped streaming routes as top-level spanning routes (`<route path="/stream" component="stream-page" exact />`, where `boundary.deferrable == false` and boundaries stream sequentially in order) — never inside a boundary-free `<outlet />` parent shell. For out-of-order DPU streaming (`boundary.deferrable == true`, `<fallback>`, and `<template for="wb{id}">`), place `<boundary>` slots directly in entry-document HTML (`<body>` or an entry `<if condition="deferStream">`), and list all streaming paths (`excludePaths: ['/stream', '/stream/live', '/stream/defer']`) in `router.start(...)`.
 
-## 5. `WebUIElement` Reactivity & Lifecycle
+## 5. `WebUIElement` Reactivity & `v3.6.0` Runtime Opt-Ins
 
-- **tsconfig requirements:** `"experimentalDecorators": true` and `"useDefineForClassFields": false`.
-- **Constructors:** Never touch host DOM attributes or children in `constructor()`. Perform imperative `w-ref` setup in `protected override hydratedCallback(): void`.
-- **Skip duplicate initial client fetches:** Check `if (this.$hydratedFromSSR) return;` for island-level mount fetches when initial data was already rendered by the Dart server.
-- **Array & object updates:** `@observable` tracks property assignment, not deep in-place mutation. Reassign after mutating (`this.items = [...this.items];`).
-- **Boolean `@attr`:** Use `@attr({ mode: 'boolean' }) disabled = false;` (never string `"false"`).
-- **Change callbacks:** `<prop>Changed(oldValue, newValue)` runs once after refs wire for initial state (`oldValue === undefined`) and synchronously on subsequent assignments.
+- **tsconfig requirements:** `"experimentalDecorators": true` and `"useDefineForClassFields": false` (no `"paths"` stubs needed when `@microsoft/webui-framework@3.6.0` and `@microsoft/webui-delivery@3.6.0` are installed in `web/package.json`).
+- **Opt-in runtime capabilities (`v3.6.0`):** Pass explicit capabilities to `startRuntime({ styles: inlineStyles, staticHosts })` (`@microsoft/webui-framework/runtime.js`, `styles/style.js`, `static-hosts.js`) and `startStreaming({ spans: streamingSpans, styles: streamingStyles, staticHosts: streamingStaticHosts(...) })` (`@microsoft/webui-framework/streaming-runtime.js`).
+- **Constructors & SSR guard:** Never touch host DOM attributes or children in `constructor()`. Perform imperative `w-ref` setup in `protected override hydratedCallback(): void`, and check `if (this.$hydratedFromSSR) return;` before client mount fetches when initial data was rendered by Dart.
+- **Array & object updates:** `@observable` tracks property assignment, and `<for>` skips `Object.is`-identical item references. Always replace both the updated item object and the outer array (`this.items = this.items.map(it => it.id === id ? { ...it, done: true } : it)`).
+- **Boolean `@attr` & change callbacks:** Use `@attr({ mode: 'boolean' }) disabled = false;` (never string `"false"`). `<prop>Changed(oldValue, newValue)` runs once after refs wire (`oldValue === undefined`) and synchronously on subsequent assignments.
 
 ## 6. Pre-Flight Checklist
 
 - [ ] Every `{{binding}}`, `<if>`, and `<for>` path in initial render templates is present in the Dart `RenderState` / `partialState` map (the Rust renderer does not execute TypeScript field initializers).
 - [ ] Zero `createElement`, `innerHTML`, `appendChild`, `.style.*`, `classList`, or `element.animate()` calls in `.ts`.
-- [ ] Only interactive components have `.ts` files; static layouts/pages/cards are `.html` + `.css` only.
-- [ ] `index.html` has zero `<style nonce="{{...}}">` blocks (document-level `::view-transition-*` rules use `<link rel="stylesheet">`).
+- [ ] Only interactive or live-streamed reactive components have `.ts` files; static layouts/pages/cards are `.html` + `.css` only.
+- [ ] `index.html` has zero `<style nonce="{{...}}">` blocks (document-level rules use `<link rel="stylesheet">`).
+- [ ] `<fallback>` and `defer` on `<boundary>` appear only in entry-document HTML parents (never inside component templates or ShadowRoots).
 - [ ] `prefers-reduced-motion: reduce` disables or shortens animations wherever motion is defined.
-- [ ] `webui --format json build` exits `0` with zero diagnostics.
+- [ ] `webui --format json build` and `tsc --noEmit` both exit `0` with zero diagnostics.

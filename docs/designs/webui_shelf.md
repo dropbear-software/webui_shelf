@@ -1,8 +1,15 @@
 # package:webui_shelf — Shelf HTTP Delivery for Microsoft WebUI
 
 *   **Author:** Mark
-*   **Status:** Approved
+*   **Status:** Approved (Baseline `0.1.0`; streaming, static denylist, `v3.6.0` dependency pin, and standalone public-npm `example/web` updated by [webui_3_6_0_upgrade.md](./webui_3_6_0_upgrade.md))
 *   **Date:** 2026-12-12
+
+> [!NOTE]
+> **WebUI `v3.6.0` Alignment Update ([webui_3_6_0_upgrade.md](./webui_3_6_0_upgrade.md)):**
+> Before initial `0.1.0` publication, `package:webui_shelf` was aligned with upstream Microsoft WebUI `v3.6.0`:
+> 1. `pubspec.yaml` pins `package:microsoft_webui` to Git release tag `v3.6.0` (paired with `.webui/sdk` `3.6.0`), and `example/web/` resolves `@microsoft/webui*@3.6.0` from the public npm registry instead of ambient `.d.ts` stubs or sibling `../webui` paths.
+> 2. Two-tier `streamHtml` (`BoundaryResolver`) + `streamSession` (`WebUIShelfStreamController`, `WebUIUpdatableSlot`) was replaced by unified `WebUIDelivery.streamHtml` + `sealed class BoundaryResolution` (`inline`, `inlineCurrent`, `defer`, `deferCurrent`, `updatable`, `updatableCurrent`).
+> 3. `createWebUIStaticHandler` additionally blocks `v3.6.0` non-public build outputs (`lazy.*.webui.js`, `*.ssr.mjs`, `*.d.mts`, `*.d.cts`), while `isImmutableWebUIAsset` covers deduplicated `_webui/packs/shared.<16-lower-hex>.json` packs.
 
 --------------------------------------------------------------------------------
 
@@ -168,7 +175,7 @@ package:webui_shelf/io.dart
 
 `package:webui_shelf/webui_shelf.dart` re-exports the consumer-facing value types of `package:microsoft_webui` using an explicit `show` clause:
 
-*   **Re-exported from `package:microsoft_webui`:** `WebUIRenderer`, `HydrationPlugin`, `RenderState`, `WebUIDocumentInjection`, `BoundaryDescriptor`, `BoundaryKey`, `NoBoundaryKey`, `StringBoundaryKey`, `NumberBoundaryKey`, `BoundaryResolver`, `WebUIException`, `webuiSdkVersion`.
+*   **Re-exported from `package:microsoft_webui`:** `WebUIRenderer`, `HydrationPlugin`, `RenderState`, `WebUIDocumentInjection`, `BoundaryDescriptor`, `BoundaryKey`, `NoBoundaryKey`, `StringBoundaryKey`, `NumberBoundaryKey`, `BoundaryResolver`, `WebUIException`, `webuiSdkVersion`. *(Superseded in `v3.6.0` by [webui_3_6_0_upgrade.md](./webui_3_6_0_upgrade.md): `BoundaryResolver` is omitted in favor of `BoundaryResolution` and `WebUIBoundaryHandler`, and `BoundaryDescriptor` adds `deferrable`.)*
 *   **Intentionally omitted from `webui_shelf.dart`:**
     *   `RenderOptions` — omitted so Shelf route helpers never accept a struct whose non-nullable `requestPath = '/'` default masks the incoming `shelf.Request` path or desynchronizes CSP nonces. (`WebUIDelivery` constructs upstream `RenderOptions` internally.)
     *   `WebUIStreamingSession`, `WebUIStreamingStep`, `BoundaryMode` — omitted so callers never hold raw native session pointers or invoke `resume()` / `advance()` / `update()` out of order.
@@ -284,6 +291,8 @@ final class WebUIDelivery {
 5.  **Unified `400` and `200` response headers:** Every `400 Bad Request` branch returns JSON `{"error":"<reason>"}` with `Content-Type: application/json`, `Content-Length`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and merged `Vary: X-WebUI-Inventory` (empty body on `HEAD`). Valid requests call `renderer.renderComponentTemplatesBytes(tags, inventoryHex: effectiveInv)` and return `200 OK` with those same headers (empty body on `HEAD`).
 
 ### 5. Two-Tier Progressive `<boundary>` Streaming and Concurrency Middleware
+
+> **Superseded in `v3.6.0`:** Two-tier `streamHtml` + `streamSession` (`WebUIShelfStreamController`, `WebUIUpdatableSlot`) below was unified into `WebUIDelivery.streamHtml` + `sealed class BoundaryResolution` (`inline`, `inlineCurrent`, `defer`, `deferCurrent`, `updatable`, `updatableCurrent`); see [webui_3_6_0_upgrade.md](./webui_3_6_0_upgrade.md) §2–§3.
 
 Progressive HTML streaming separates isolate-level admission control (`WebUIStreamLimiter`) from `WebUIDelivery`'s two streaming tiers (`streamHtml` for `BoundaryMode.finalMode` and `streamSession` for `BoundaryMode.updatable`) and reports post-header outcomes through `WebUIStreamDiagnostic`:
 
@@ -506,6 +515,8 @@ final class WebUICspConfig {
 
 ### 7. Hardened Static Asset Handler (`createWebUIStaticHandler`)
 
+> **Updated in `v3.6.0`:** In addition to the rules below, `isAllowedWebUIStaticSegments` blocks `v3.6.0` `lazy.*.webui.js`, `*.ssr.mjs`, `*.d.mts`, and `*.d.cts` outputs; see [webui_3_6_0_upgrade.md](./webui_3_6_0_upgrade.md) §4.
+
 `isImmutableWebUIAsset` in `package:webui_shelf/webui_shelf.dart` classifies content-addressed WebUI build outputs without `dart:io`, while `createWebUIStaticHandler` in `package:webui_shelf/io.dart` wraps `package:shelf_static` with server-artifact containment:
 
 ```dart
@@ -630,7 +641,7 @@ Handler createWebUIStaticHandler(
 
 *   **Three-stage `package:microsoft_webui` lifecycle (zero structural churn):**
     1.  **Stage 1 (Local pre-merge development against [microsoft/webui#747](https://github.com/microsoft/webui/pull/747)):** `pubspec.yaml` sets `publish_to: none` and declares the canonical `microsoft/webui` (`path: dart`) `git:` dependency while local development and CI copy `pubspec_overrides.yaml.example` to gitignored `pubspec_overrides.yaml` (`path: ../webui/dart`) and run `tool/stage_local_sdk.dart ../webui` (which extracts `webuiSdkVersion` from `../webui/dart/lib/src/version.dart`).
-    2.  **Stage 2 (Post-merge Git consumption, pre-`pub.dev`):** Pin `git.ref` in `pubspec.yaml` to the merged `microsoft/webui` commit SHA or release tag (keeping `publish_to: none`). Downstream Dart apps depend on `webui_shelf` via a single `git:` entry with zero consumer `dependency_overrides` and zero duplicate `microsoft_webui` declarations.
+    2.  **Stage 2 (Post-merge Git consumption, pre-`pub.dev` — active as of `v3.6.0`):** Pin `git.ref` in `pubspec.yaml` to the merged `microsoft/webui` commit SHA or release tag (`ref: v3.6.0`, keeping `publish_to: none`). Downstream Dart apps depend on `webui_shelf` via a single `git:` entry with zero consumer `dependency_overrides` and zero duplicate `microsoft_webui` declarations.
     3.  **Stage 3 (`pub.dev` publication):** Remove `publish_to: none` and replace the `git:` descriptor with the first published `microsoft_webui` version constraint (e.g., `microsoft_webui: ^3.6.0`; zero changes to `lib/`, `example/`, or `test/`).
 *   **Verification gates:** As detailed in `## Detailed Implementation Plan`, the **Unit Verification Gate** requires all pure-Shelf negotiation, CSP3, `/_webui/templates`, streaming, concurrency, and static-policy unit suites to pass under `dart analyze --fatal-infos`. The **Integration and AOT Verification Gate** requires real-FFI `shelf_io` integration tests, static containment tests, the `example/main.dart` loopback smoke check, `>= 90%` line / `100%` validator branch coverage, and the `@Tags(['aot'])` temporary-consumer `dart build cli` standalone executable test (propagating `.webui/sdk` and Stage 1 `pubspec_overrides.yaml`) to pass end-to-end.
 
@@ -944,6 +955,8 @@ All target file paths below are relative to the repository root. Work is partiti
 **Phase 5 — Single-Root Runnable Example, Real FFI + Standalone AOT Verification, and Documentation**
 
 #### 32. `example/web/index.html`, `example/web/streaming.ts`, `example/web/index.ts`, `example/web/tsconfig.json`, & `tool/build_example.dart` ([Create])
+
+> **Updated in `v3.6.0`:** `example/web/` now declares public-npm `@microsoft/webui*@3.6.0` in `example/web/package.json` (with committed `package-lock.json`), uses opt-in `startRuntime` / `startStreaming`, and adds the `/stream/defer` out-of-order DPU streaming route; see [webui_3_6_0_upgrade.md](./webui_3_6_0_upgrade.md) §5.
 
 *   **Type / Scope**: Canonical WebUI Document Entry, Separate Streaming Coordinator + App Startup Entries, & Build Tool
 *   **Rationale**: Exercises `<base href="/">`, document-root `::view-transition-*` + `prefers-reduced-motion` rules, `<script type="module" async src="/streaming.js" nonce="{{cspNonce}}">` in `<head>`, nested `<route path="/" component="app-shell">` with relative child routes (`""`, `"users/:id"` with `error="route-error"`), a top-level boundary-spanning `<route path="/stream" component="stream-page" exact />`, and parser-deferred `<script type="module" src="/index.js" nonce="{{cspNonce}}">` running `startRuntime()` and `new WebUIRouter().start({ boundaries: routeBoundaries, cache: navigationCache(), excludePaths: ['/stream'], transitions: viewTransitions })`, compiled into `example/dist/protocol.bin` and code-split into `example/dist/public/`.

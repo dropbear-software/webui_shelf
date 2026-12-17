@@ -1,22 +1,26 @@
 # package:webui_shelf
 
 `package:shelf` HTTP delivery, client-router partial JSON negotiation, CSP3
-nonce middleware, progressive `<boundary>` HTML streaming, and hardened static
-asset serving for [Microsoft WebUI](https://github.com/microsoft/webui), built
-on `package:microsoft_webui` (`Dart ^3.14.0`).
+nonce middleware, progressive `<boundary>` HTML streaming (in-order,
+out-of-order Declarative Partial Updates, and live `Stream<RenderState>`
+feeds), and hardened static asset serving for
+[Microsoft WebUI `v3.6.0`](https://github.com/microsoft/webui/releases/tag/v3.6.0),
+built on `package:microsoft_webui` (`Dart ^3.14.0`).
 
 ## Library Split & Re-Exports
 
 `package:webui_shelf` exposes two public Dart libraries:
 
 1. `package:webui_shelf/webui_shelf.dart` — Pure-Shelf HTTP delivery
-   (`WebUIDelivery`, `/_webui/templates`, `streamHtml`, `streamSession`,
-   `WebUIStreamLimiter`, `webuiCspMiddleware`, `acceptsWebUIPartial`,
-   `isImmutableWebUIAsset`, and `WebUIStreamDiagnostic`) with zero `dart:io`
-   filesystem dependencies. Re-exports `WebUIRenderer`, `HydrationPlugin`,
-   `RenderState`, `WebUIDocumentInjection`, `BoundaryDescriptor`, `BoundaryKey`
-   (`NoBoundaryKey`, `StringBoundaryKey`, `NumberBoundaryKey`),
-   `BoundaryResolver`, `WebUIException`, and `webuiSdkVersion` so downstream
+   (`WebUIDelivery`, `/_webui/templates`, `streamHtml` + `BoundaryResolution`
+   and its six `final class` subtypes, `WebUIBoundaryHandler`,
+   `WebUIBoundaryFallback`, `WebUIStreamLimiter`, `webuiCspMiddleware`,
+   `acceptsWebUIPartial`, `isImmutableWebUIAsset`, and
+   `WebUIStreamDiagnostic`) with zero `dart:io` filesystem dependencies.
+   Re-exports `WebUIRenderer`, `HydrationPlugin`, `RenderState`,
+   `WebUIDocumentInjection`, `BoundaryDescriptor` (including `deferrable`),
+   `BoundaryKey` (`NoBoundaryKey`, `StringBoundaryKey`, `NumberBoundaryKey`),
+   `WebUIException`, and `webuiSdkVersion` (`'3.6.0'`) so downstream
    applications only declare `webui_shelf` in `pubspec.yaml`.
 2. `package:webui_shelf/io.dart` — Filesystem static-asset `Handler`
    (`createWebUIStaticHandler`) built on `package:shelf_static`, enforcing
@@ -25,14 +29,17 @@ on `package:microsoft_webui` (`Dart ^3.14.0`).
 
 ## Installation & Native SDK Setup
 
-### 1. Stage `.webui/sdk` Offline
+### 1. Stage `.webui/sdk` (`3.6.0`) Offline
 
 `package:microsoft_webui`'s Native Assets build hook verifies and bundles
-`libwebui_ffi` from `<workspace_root>/.webui/sdk/` with zero network calls:
+`libwebui_ffi` from `<workspace_root>/.webui/sdk/` with zero network calls.
+Download `webui-sdk-3.6.0-<os>-<arch>.tar.gz` from the
+[WebUI `v3.6.0` release](https://github.com/microsoft/webui/releases/tag/v3.6.0),
+verify its `.sha256` checksum, and extract:
 
 ```sh
-mkdir -p .webui/sdk
-tar -xzmf webui-sdk-<version>-<os>-<arch>.tar.gz -C .webui/sdk
+rm -rf .webui/sdk && mkdir -p .webui/sdk
+tar -xzmf webui-sdk-3.6.0-<os>-<arch>.tar.gz -C .webui/sdk
 ```
 
 Contributors working against a local `microsoft/webui` Rust checkout
@@ -47,9 +54,9 @@ dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webu
 
 - **Git dependency (pre-`pub.dev` release):**
   Depend on `webui_shelf` via a single `git:` block in your application's
-  `pubspec.yaml` (`package:microsoft_webui` resolves transitively from upstream
-  `microsoft/webui` with zero `dependency_overrides` or duplicate `microsoft_webui`
-  entries needed):
+  `pubspec.yaml` (`package:microsoft_webui` `v3.6.0` resolves transitively from
+  upstream `microsoft/webui` with zero `dependency_overrides` or duplicate
+  `microsoft_webui` entries needed):
   ```yaml
   dependencies:
     shelf: ^1.4.2
@@ -69,9 +76,9 @@ dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webu
 
 `package:webui_shelf` ships four modular [Agent Skills](https://dart.dev/ai/package-skills)
 under `skills/` so coding agents (Antigravity, Gemini CLI, Claude Code, Cursor,
-Codex, Copilot) know canonical Microsoft WebUI HTML-first authoring, offline
-`webui reference --path` lookup, CSP3 nonces, and Shelf streaming invariants out
-of the box:
+Codex, Copilot) know canonical Microsoft WebUI `v3.6.0` HTML-first authoring,
+offline `webui reference --path` lookup, CSP3 nonces, and Shelf streaming
+invariants out of the box:
 
 ```sh
 dart run skills@ get -p webui_shelf --all
@@ -79,10 +86,10 @@ dart run skills@ get -p webui_shelf --all
 
 *(Or install directly from Git via `dart run skills@ add https://github.com/dropbear-software/webui_shelf.git --all`.)*
 
-- **`webui-shelf-setup`** — Project layout, offline `.webui/sdk` setup, two-step `webui build` + code-split browser bundling, `dart build cli` AOT binaries, and multi-isolate `shared: true` scaling.
-- **`webui-shelf-ui-authoring`** — Canonical WebUI `.html` / `.css` / `.ts` rules, `webui reference --path` offline reference loading, scriptless vs. `WebUIElement` islands, Light vs. Shadow DOM, and `webui --format json build` diagnostics.
+- **`webui-shelf-setup`** — Project layout, offline `.webui/sdk` `3.6.0` setup, `web/package.json` (`@microsoft/webui*@3.6.0`), `webui build` + `tsc --noEmit` + `esbuild --splitting`, `dart build cli` AOT binaries, and multi-isolate `shared: true` scaling.
+- **`webui-shelf-ui-authoring`** — Canonical WebUI `.html` / `.css` / `.ts` rules, `webui reference --path` offline reference loading, opt-in `startRuntime` / `startStreaming` capabilities, `<for>` `Object.is` row updates, `<boundary>` / `<fallback>` scope, and `webui --format json build` diagnostics.
 - **`webui-shelf-routing-and-csp`** — Per-route `WebUIDelivery`, `shelf_router` `HEAD`-before-`GET`, `Cascade(statusCodes: const [404])`, partial JSON navigation, `webuiCspMiddleware`, and `createWebUIStaticHandler`.
-- **`webui-shelf-streaming`** — Tier 1 `streamHtml` and Tier 2 `streamSession` (`slot.update`), top-level boundary-spanning route rules, `WebUIRouter` `excludePaths`, `WebUIStreamLimiter`, and `WebUIStreamDiagnostic`.
+- **`webui-shelf-streaming`** — Unified `delivery.streamHtml` + `BoundaryResolution` (`inline`, `inlineCurrent`, `defer`, `deferCurrent`, `updatable`, `updatableCurrent`), out-of-order DPU `<template for="wb...">`, `WebUIRouter` `excludePaths`, `WebUIStreamLimiter`, and `WebUIStreamDiagnostic`.
 
 ## Quick Start (`shelf_router` + `shelf_io`)
 
@@ -143,8 +150,16 @@ Future<void> main() async {
               req,
               initialState: RenderState.fromMap(shellState(req)),
               resolveTimeout: const Duration(seconds: 2),
-              onBoundary: (boundary) async =>
-                  RenderState.fromMap(<String, Object?>{'slot': boundary.name}),
+              onBoundary: (boundary) => switch (boundary.name) {
+                'fast-cache' => BoundaryResolution.inline(
+                  RenderState.fromMap(const <String, Object?>{
+                    'fastCache': 'Ready',
+                  }),
+                ),
+                'shell-summary' => const BoundaryResolution.inlineCurrent(),
+                'slow-report' => BoundaryResolution.defer(loadSlowReport()),
+                _ => const BoundaryResolution.inline(RenderState.empty()),
+              },
             ),
           ),
     );
@@ -156,6 +171,56 @@ Future<void> main() async {
 
   await shelf_io.serve(handler, InternetAddress.loopbackIPv4, 8080);
 }
+
+Future<RenderState> loadSlowReport() async =>
+    RenderState.fromMap(const <String, Object?>{'slowReport': 'Complete'});
+```
+
+## Browser Runtime & Streaming Coordinator (`v3.6.0`)
+
+Install `@microsoft/webui@3.6.0`, `@microsoft/webui-framework@3.6.0`, and
+`@microsoft/webui-delivery@3.6.0` in `web/package.json` and bundle
+`web/streaming.ts` (`<head>` `async` coordinator) and `web/index.ts`
+(end-of-`<body>` runtime + client router) together with `esbuild --splitting`:
+
+```ts
+// web/streaming.ts
+import { startStreaming } from '@microsoft/webui-framework/streaming-runtime.js';
+import { streamingSpans } from '@microsoft/webui-framework/streaming/spans.js';
+import { streamingStaticHosts } from '@microsoft/webui-framework/streaming/static-hosts.js';
+import { streamingStyles } from '@microsoft/webui-framework/streaming/styles.js';
+
+startStreaming({
+  spans: streamingSpans,
+  styles: streamingStyles,
+  staticHosts: streamingStaticHosts(() =>
+    import('@microsoft/webui-framework/static-hosts.js').then((m) =>
+      m.staticHosts(),
+    ),
+  ),
+});
+```
+
+```ts
+// web/index.ts
+import { startRuntime } from '@microsoft/webui-framework/runtime.js';
+import { staticHosts } from '@microsoft/webui-framework/static-hosts.js';
+import { inlineStyles } from '@microsoft/webui-framework/styles/style.js';
+import {
+  WebUIRouter,
+  navigationCache,
+  routeBoundaries,
+  viewTransitions,
+} from '@microsoft/webui-delivery/router.js';
+
+startRuntime({ styles: inlineStyles, staticHosts });
+
+new WebUIRouter().start({
+  boundaries: routeBoundaries,
+  cache: navigationCache(),
+  excludePaths: ['/stream', '/stream/live', '/stream/defer'],
+  transitions: viewTransitions,
+});
 ```
 
 ## CSP3 Nonce Middleware (`webuiCspMiddleware`)
@@ -176,31 +241,48 @@ gated while `<webui-route style="display: none">` transitions remain permitted:
 - **Authored inline scripts:** Read `webuiCspNonceOf(request)` in your shell
   state and bind `<script type="module" nonce="{{cspNonce}}">`.
 
-## Progressive `<boundary>` HTML Streaming
+## Progressive `<boundary>` HTML Streaming (`BoundaryResolution`)
 
-- **Tier 1 (`delivery.streamHtml`):** Resolves `<boundary>` slots in final mode
-  with `Zone.current` propagation, `resolveTimeout` + `onBoundaryFallback`,
-  `shelf.io.buffer_output: false`, `X-Accel-Buffering: no`, and 30-second
-  `maxPauseDuration` slow-loris eviction.
-- **Tier 2 (`delivery.streamSession`):** Exposes a single-driver
-  `WebUIShelfStreamController` (`resumeUpdatable`, `slot.update`, `advance`, and
-  `resumeFinal`) for live out-of-band `<boundary>` updates, automatically
-  downgrading the 129th updatable boundary to final mode.
-- **Concurrency & Diagnostics:** Wrap streaming routes with
+`WebUIDelivery.streamHtml` unifies all WebUI `v3.6.0` `<boundary>` delivery
+modes through `sealed class BoundaryResolution`:
+
+- **Inline at HTML cursor (`BoundaryResolution.inline`, `BoundaryResolution.inlineCurrent`):**
+  Commits `BoundaryMode.finalMode` HTML directly in order with zero placeholder
+  or `<template for>` overhead (`inlineCurrent` renders against retained session
+  state via `resumeCurrent` without re-serializing JSON).
+- **Out-of-order Declarative Partial Updates (`BoundaryResolution.defer`, `BoundaryResolution.deferCurrent`):**
+  Flushes `<fallback>` (or `<?marker>`) and the document shell immediately on
+  entry-document boundaries (`boundary.deferrable == true`), then emits
+  `<template for="wb{id}">` patches at `body_end` in completion order
+  (automatically falling back to inline cursor resolution when
+  `!boundary.deferrable`).
+- **Live reactive feeds (`BoundaryResolution.updatable`, `BoundaryResolution.updatableCurrent`):**
+  Commits in `BoundaryMode.updatable` (defaulting to `defer: true` so sibling
+  `Stream<RenderState>` feeds multiplex concurrently at `body_end`, and
+  automatically downgrading the 129th committed updatable boundary to
+  `BoundaryMode.finalMode`) and demand-paces `session.update` chunks with full
+  `onPause` / `onResume` / `onCancel` propagation.
+- **Timeouts, Concurrency & Diagnostics:** Enforces a single per-boundary
+  pre-commit `resolveTimeout` budget (with optional `onBoundaryFallback`),
+  `maxPauseDuration` slow-loris eviction (`30s` default), `Zone.current`
+  propagation, fail-closed post-commit truncation, isolate-local
   `WebUIStreamLimiter.middleware` (`activeStreams`, `peakActiveStreams`,
-  `rejected503Count`) and observe post-header outcomes via
-  `WebUIDelivery(renderer, onStreamDiagnostic: ...)`.
+  `rejected503Count`), and typed `WebUIStreamDiagnostic` callbacks.
 
 ## Static Asset Security (`package:webui_shelf/io.dart`)
 
 Keep `protocol.bin` and bundler intermediate outputs outside your public asset
 directory (`dist/public`). As defense in depth, `createWebUIStaticHandler`
-blocks `protocol.bin`, `sdk.json`, native libraries (`*.so`, `*.so.*`, `*.a`,
-`*.dylib`, `*.dll`, `*.lib`, `*.pdb`), `lazy.webui.js`, `*.d.ts`, disabled
-`*.map`, dotfiles (unless `allowWellKnown: true`), percent-encoded path tricks,
-Windows NTFS 8.3 short-name aliases, and inner symlinks with `404 Not Found`.
+blocks `protocol.bin`, `sdk.json`, `projection.json`, `webui-projection.json`,
+native libraries (`*.so`, `*.so.*`, `*.a`, `*.dylib`, `*.dll`, `*.lib`,
+`*.pdb`), bundler lazy sidecars (`lazy.webui.js` and `lazy.*.webui.js`),
+`--emit-js-ssr` server modules (`*.ssr.mjs`), TypeScript declarations (`*.d.ts`,
+`*.d.mts`, `*.d.cts`), disabled `*.map`, dotfiles (unless
+`allowWellKnown: true`), percent-encoded path tricks, Windows NTFS 8.3
+short-name aliases, and inner symlinks with `404 Not Found`.
 
-Content-addressed `_webui/packs/<owner>.<16-hex>.json`,
+Content-addressed `_webui/packs/<owner>.<16-hex>.json` (including deduplicated
+`_webui/packs/shared.<16-hex>.json` packs),
 `components/<stem>.<16-hex>.webui.js`, and `<name>.<8-hex>.webui.css` files
 receive `Cache-Control: public, max-age=31536000, immutable`, while mutable
 assets receive `Cache-Control: no-cache` with `ETag` / `304 Not Modified`
