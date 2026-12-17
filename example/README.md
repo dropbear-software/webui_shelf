@@ -19,15 +19,18 @@ templates over `libwebui_ffi`:
   `.css`); `app-counter` (`@observable count` + `@click`) and `telemetry-feed`
   (`@observable reading` for live streamed `session.update` pushes) define
   `WebUIElement` `.ts` modules.
-- **Opt-in `v3.6.0` browser runtime & coordinator (`web/streaming.ts` &
-  `web/index.ts`):** Bundled with `esbuild --splitting` into
-  `example/dist/public/` so `<script type="module" async src="/streaming.js">`
-  calls `startStreaming({ spans, styles, staticHosts })` in `<head>` while
-  `<script type="module" src="/index.js">` calls
-  `startRuntime({ styles: inlineStyles, staticHosts })` and
-  `new WebUIRouter().start({ excludePaths: ['/stream', '/stream/live', '/stream/defer'], ... })`
-  after `<body>`, sharing one `@microsoft/webui-framework` module graph while
-  server-only `example/dist/protocol.bin` stays outside `example/dist/public/`.
+- **Opt-in `v3.6.0` browser runtime & coordinator (`web/index.ts`,
+  `web/streaming.ts`, & `web/islands.ts`):** Bundled with `esbuild --splitting`
+  into `example/dist/public/` and gated via `<if condition="streaming">` in
+  `web/index.html`: buffered SPA routes (`/`, `/users/:id`) load only
+  `<script type="module" src="/index.js">` (`startRuntime` + `WebUIRouter` with
+  `excludePaths: ['/stream']`), while streamed routes (`/stream`, `/stream/live`,
+  `/stream/defer`) load `<script type="module" async src="/streaming.js">` in
+  `<head>` (`startStreaming`, installing `inlineStyles()` before `staticHosts()`
+  inside `streamingStaticHosts(...)`) and `<script type="module" src="/islands.js">`
+  after `<body>` (`startRuntime` + interactive islands without `WebUIRouter`) —
+  sharing one `@microsoft/webui-framework` module graph while server-only
+  `example/dist/protocol.bin` stays outside `example/dist/public/`.
 
 ## 1. Stage the Native WebUI SDK (`.webui/sdk` `3.6.0`)
 

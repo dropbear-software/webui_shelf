@@ -103,14 +103,8 @@ void main() {
       for (final match in styleTags) {
         expect(match.group(0), contains('nonce="$nonce"'));
       }
-      expect(
-        html,
-        matches(
-          RegExp(
-            '<script type="module"[^>]*src="/streaming\\.js"[^>]*nonce="$nonce"',
-          ),
-        ),
-      );
+      expect(html, isNot(contains('/streaming.js')));
+      expect(html, isNot(contains('/islands.js')));
       expect(
         html,
         matches(
@@ -249,6 +243,23 @@ void main() {
       ).allMatches(finalStreamRes.body)) {
         expect(match.group(0), contains('nonce="$finalStreamNonce"'));
       }
+      expect(finalStreamRes.body, isNot(contains('/index.js')));
+      expect(
+        finalStreamRes.body,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/streaming\\.js"[^>]*nonce="$finalStreamNonce"',
+          ),
+        ),
+      );
+      expect(
+        finalStreamRes.body,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/islands\\.js"[^>]*nonce="$finalStreamNonce"',
+          ),
+        ),
+      );
       expect(finalStreamRes.body, contains('Summary Boundary Ready'));
       expect(finalStreamRes.body, contains('Final Boundary Complete'));
       expect(finalStreamRes.body, matches(terminalRecordPattern));
@@ -303,6 +314,24 @@ void main() {
       for (final match in RegExp(r'<style\b[^>]*>').allMatches(html)) {
         expect(match.group(0), contains('nonce="$deferNonce"'));
       }
+
+      expect(html, isNot(contains('/index.js')));
+      expect(
+        html,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/streaming\\.js"[^>]*nonce="$deferNonce"',
+          ),
+        ),
+      );
+      expect(
+        html,
+        matches(
+          RegExp(
+            '<script type="module"[^>]*src="/islands\\.js"[^>]*nonce="$deferNonce"',
+          ),
+        ),
+      );
 
       // 1. Inline boundaries (fast-cache + shell-summary via inlineCurrent) flushed in shell.
       final fastInlinePos = html.indexOf(
@@ -363,6 +392,7 @@ void main() {
       if (compiledPublicDir != null) {
         for (final bundlePath in const <String>[
           '/index.js',
+          '/islands.js',
           '/streaming.js',
           '/transitions.css',
         ]) {
@@ -373,10 +403,10 @@ void main() {
             .listSync()
             .map((e) => p.basename(e.path))
             .toList(growable: false);
-        // esbuild --splitting emits shared/lazy chunks (including streaming-dpu-fallback) alongside index.js & streaming.js.
+        // esbuild --splitting emits shared/lazy chunks (including streaming-dpu-fallback) alongside index.js, islands.js, & streaming.js.
         expect(
           publicEntries.where((name) => name.endsWith('.js')).length,
-          greaterThanOrEqualTo(3),
+          greaterThanOrEqualTo(4),
           reason:
               'Expected split ESM chunks in public/: ${publicEntries.join(', ')}',
         );
@@ -564,6 +594,7 @@ Future<void> main(List<String> args) async {
         req,
         initialState: RenderState.fromMap(<String, Object?>{
           'cspNonce': webuiCspNonceOf(req) ?? '',
+          'streaming': true,
           'navTitle': 'AOT',
           'title': 'Stream AOT',
           'statusKey': 'aot',

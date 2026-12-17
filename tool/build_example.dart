@@ -2,10 +2,10 @@ import 'dart:io';
 
 /// Compiles `example/web` into `<outDir>/protocol.bin` with the `webui` CLI,
 /// typechecks `example/web` with `tsc --noEmit`, and bundles
-/// `example/web/index.ts`, `example/web/streaming.ts`, and
-/// `example/web/transitions.css` into `<outDir>/public/` with
-/// `esbuild --splitting` so both entries share one `@microsoft/webui-framework`
-/// module graph.
+/// `example/web/index.ts`, `example/web/islands.ts`,
+/// `example/web/streaming.ts`, and `example/web/transitions.css` into
+/// `<outDir>/public/` with `esbuild --splitting` so all entries share one
+/// `@microsoft/webui-framework` module graph.
 ///
 /// Run via:
 /// ```sh
@@ -113,6 +113,7 @@ void main(List<String> args) {
 
   final esbuildArgs = <String>[
     'example/web/index.ts',
+    'example/web/islands.ts',
     'example/web/streaming.ts',
     'example/web/transitions.css',
     '--bundle',
@@ -134,7 +135,7 @@ void main(List<String> args) {
   }
 
   stdout.writeln(
-    'Bundled browser entries (index.js + streaming.js) -> $publicDir',
+    'Bundled browser entries (index.js + islands.js + streaming.js) -> $publicDir',
   );
 }
 

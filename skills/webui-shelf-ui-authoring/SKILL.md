@@ -68,7 +68,7 @@ The `webui` CLI embeds the full version-matched WebUI authoring reference and `d
 - **Never author `<style nonce="{{cspNonce}}">` inside `index.html`.** WebUI's parser treats authored `<style>` blocks in `index.html` as raw verbatim HTML and does **not** evaluate `{{...}}` attribute bindings on `<style>`, failing `webuiCspMiddleware`'s `style-src-elem 'self' 'nonce-<N>'` policy. Put document-root rules in an external stylesheet (`<link rel="stylesheet" href="/transitions.css">`), and put component styles in paired `<tag>.css` files. `nonce="{{cspNonce}}"` **is** evaluated on `<script>` tags in `index.html`.
 - **Entry-document vs. component `<boundary>` scope:** Out-of-order deferral (`<fallback>` and boolean `defer`) is allowed only in an entry-document HTML parent outside ShadowRoots and enclosing component spans (entry `<body>` or entry `<if>`). Authoring `<fallback>` or `defer` inside a component template or ShadowRoot fails `webui build` with `boundary-not-deferrable`; component-owned `<boundary>` slots (without `<fallback>` or `defer`) stream sequentially in order.
 
-### Canonical `web/index.html`, `web/streaming.ts`, and `web/index.ts` (`v3.6.0`)
+### Canonical `web/index.html`, `web/streaming.ts`, `web/islands.ts`, and `web/index.ts` (`v3.6.0`)
 
 ```html
 <!-- web/index.html -->
@@ -77,10 +77,13 @@ The `webui` CLI embeds the full version-matched WebUI authoring reference and `d
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <base href="/">
   <title>{{title}}</title>
   <link rel="stylesheet" href="/transitions.css">
-  <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
+  <if condition="streaming">
+    <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
+  </if>
 </head>
 <body>
   <if condition="!deferStream">
@@ -98,13 +101,18 @@ The `webui` CLI embeds the full version-matched WebUI authoring reference and `d
       </boundary>
     </main>
   </if>
-  <script type="module" src="/index.js" nonce="{{cspNonce}}"></script>
+  <if condition="!streaming">
+    <script type="module" src="/index.js" nonce="{{cspNonce}}"></script>
+  </if>
+  <if condition="streaming">
+    <script type="module" src="/islands.js" nonce="{{cspNonce}}"></script>
+  </if>
 </body>
 </html>
 ```
 
 ```ts
-// web/streaming.ts — Early <head> async coordinator entry (opt-in capabilities)
+// web/streaming.ts — Early <head> async coordinator entry (streamed pages)
 import { startStreaming } from '@microsoft/webui-framework/streaming-runtime.js';
 import { streamingSpans } from '@microsoft/webui-framework/streaming/spans.js';
 import { streamingStaticHosts } from '@microsoft/webui-framework/streaming/static-hosts.js';
@@ -128,7 +136,20 @@ startStreaming({
 ```
 
 ```ts
-// web/index.ts — Parser-deferred end-of-<body> runtime & router entry
+// web/islands.ts — Parser-deferred end-of-<body> runtime entry on streamed pages (no router)
+import { startRuntime } from '@microsoft/webui-framework/runtime.js';
+import { staticHosts } from '@microsoft/webui-framework/static-hosts.js';
+import { inlineStyles } from '@microsoft/webui-framework/styles/style.js';
+import './app-counter/app-counter.js';
+
+startRuntime({
+  styles: inlineStyles,
+  staticHosts,
+});
+```
+
+```ts
+// web/index.ts — Parser-deferred end-of-<body> runtime & router entry on buffered SPA pages
 import { startRuntime } from '@microsoft/webui-framework/runtime.js';
 import { staticHosts } from '@microsoft/webui-framework/static-hosts.js';
 import { inlineStyles } from '@microsoft/webui-framework/styles/style.js';
@@ -148,25 +169,13 @@ startRuntime({
   staticHosts,
 });
 
-const EXCLUDE_PATHS = ['/stream', '/stream/live', '/stream/defer'];
-const isStreamingOrExcluded =
-  document.querySelector('meta[name="webui-streaming"][content="1"]') !==
-    null ||
-  EXCLUDE_PATHS.some(
-    (path) =>
-      window.location.pathname === path ||
-      window.location.pathname.startsWith(`${path}/`),
-  );
-
-if (!isStreamingOrExcluded) {
-  const router = new WebUIRouter();
-  router.start({
-    boundaries: routeBoundaries,
-    cache: navigationCache(),
-    excludePaths: EXCLUDE_PATHS,
-    transitions: viewTransitions,
-  });
-}
+const router = new WebUIRouter();
+router.start({
+  boundaries: routeBoundaries,
+  cache: navigationCache(),
+  excludePaths: ['/stream'],
+  transitions: viewTransitions,
+});
 ```
 
 ### Canonical Interactive Island (`WebUIElement`)

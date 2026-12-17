@@ -4,9 +4,9 @@ description: >-
   Use when bootstrapping, configuring, building, testing, or deploying a Dart
   Shelf application with package:webui_shelf and Microsoft WebUI v3.6.0. Covers
   project layout, offline .webui/sdk 3.6.0 Native Assets setup, public-npm
-  web/package.json setup, compiling protocol.bin and code-split streaming.ts +
-  index.ts entries, standalone dart build cli AOT binaries, and multi-isolate
-  shared-port scaling.
+  web/package.json setup, compiling protocol.bin and code-split index.ts,
+  islands.ts, and streaming.ts entries, standalone dart build cli AOT binaries,
+  and multi-isolate shared-port scaling.
 ---
 
 # `package:webui_shelf` Project Setup, Build Pipeline, and Deployment
@@ -46,8 +46,9 @@ my_app/
 │   ├── tsconfig.json
 │   ├── index.html
 │   ├── transitions.css
-│   ├── streaming.ts         # startStreaming(...) <head> async coordinator
-│   ├── index.ts             # startRuntime(...) + WebUIRouter end-of-<body> entry
+│   ├── streaming.ts         # startStreaming(...) <head> async coordinator (streamed pages)
+│   ├── islands.ts           # startRuntime(...) + islands entry (streamed pages, no router)
+│   ├── index.ts             # startRuntime(...) + WebUIRouter entry (buffered SPA pages)
 │   └── app-shell/
 │       ├── app-shell.html
 │       └── app-shell.css
@@ -132,7 +133,7 @@ Add `.dart_tool/`, `.webui/`, `build/`, `dist/`, and `web/node_modules/` to `.gi
 
      npx --prefix web tsc --noEmit -p web/tsconfig.json
 
-     npx --prefix web esbuild web/index.ts web/streaming.ts web/transitions.css \
+     npx --prefix web esbuild web/index.ts web/islands.ts web/streaming.ts web/transitions.css \
        --bundle \
        --splitting \
        --format=esm \
@@ -141,7 +142,7 @@ Add `.dart_tool/`, `.webui/`, `build/`, `dist/`, and `web/node_modules/` to `.gi
        --tsconfig=web/tsconfig.json \
        --outdir=dist/public
      ```
-   - `--splitting` shares one `@microsoft/webui-framework` module graph across `streaming.ts` and `index.ts` and emits `startStreaming`'s non-Chromium `streaming-dpu-fallback` chunk as a same-origin module in `dist/public/`.
+   - `--splitting` shares one `@microsoft/webui-framework` module graph across `index.ts`, `islands.ts`, and `streaming.ts` and emits `startStreaming`'s non-Chromium `streaming-dpu-fallback` chunk as a same-origin module in `dist/public/`.
 
 > **Note on running pre-build Dart scripts:** Running `dart run tool/...` inside the app workspace invokes Native Assets build hooks *before* `main()` runs. When writing a pure-stdlib Dart script that runs before `.webui/sdk` is staged, invoke it with an empty package config (`dart --packages=tool/empty_package_config.json tool/stage_sdk.dart` where `empty_package_config.json` contains `{"configVersion": 2, "packages": []}`).
 

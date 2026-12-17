@@ -7,7 +7,9 @@
   <base href="/">
   <title>{{title}}</title>
   <link rel="stylesheet" href="/transitions.css">
-  <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
+  <if condition="streaming">
+    <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
+  </if>
 </head>
 <body>
   <if condition="!deferStream">
@@ -93,6 +95,11 @@
       </footer>
     </div>
   </if>
-  <script type="module" src="/index.js" nonce="{{cspNonce}}"></script>
+  <if condition="!streaming">
+    <script type="module" src="/index.js" nonce="{{cspNonce}}"></script>
+  </if>
+  <if condition="streaming">
+    <script type="module" src="/islands.js" nonce="{{cspNonce}}"></script>
+  </if>
 </body>
 </html>

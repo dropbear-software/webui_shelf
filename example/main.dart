@@ -87,6 +87,7 @@ Handler buildExampleHandler({
           request,
           initialState: RenderState.fromMap(<String, Object?>{
             ...htmlShellState(request),
+            'streaming': true,
             'title': 'Streaming — webui_shelf',
             'statusKey': 'initial',
           }),
@@ -131,6 +132,7 @@ Handler buildExampleHandler({
           requestPath: '/stream',
           initialState: RenderState.fromMap(<String, Object?>{
             ...htmlShellState(request),
+            'streaming': true,
             'title': 'Live Session — webui_shelf',
             'statusKey': 'live',
           }),
@@ -194,6 +196,7 @@ Handler buildExampleHandler({
           request,
           initialState: RenderState.fromMap(<String, Object?>{
             ...htmlShellState(request),
+            'streaming': true,
             'deferStream': true,
             'title': 'Out-of-Order Stream — webui_shelf',
             'pageTitle': 'Out-of-Order DPU Boundary Stream',

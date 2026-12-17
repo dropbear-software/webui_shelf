@@ -148,7 +148,10 @@ Future<void> main() async {
           .addHandler(
             (req) => delivery.streamHtml(
               req,
-              initialState: RenderState.fromMap(shellState(req)),
+              initialState: RenderState.fromMap(<String, Object?>{
+                ...shellState(req),
+                'streaming': true,
+              }),
               resolveTimeout: const Duration(seconds: 2),
               onBoundary: (boundary) => switch (boundary.name) {
                 'fast-cache' => BoundaryResolution.inline(
@@ -179,12 +182,13 @@ Future<RenderState> loadSlowReport() async =>
 ## Browser Runtime & Streaming Coordinator (`v3.6.0`)
 
 Install `@microsoft/webui@3.6.0`, `@microsoft/webui-framework@3.6.0`, and
-`@microsoft/webui-delivery@3.6.0` in `web/package.json` and bundle
-`web/streaming.ts` (`<head>` `async` coordinator) and `web/index.ts`
-(end-of-`<body>` runtime + client router) together with `esbuild --splitting`:
+`@microsoft/webui-delivery@3.6.0` in `web/package.json` and bundle your routed
+entry (`web/index.ts`) separately from your streaming entries
+(`web/streaming.ts` in `<head>` + `web/islands.ts` at `<body>` end, gated via
+`<if condition="streaming">` in `web/index.html`) with `esbuild --splitting`:
 
 ```ts
-// web/streaming.ts
+// web/streaming.ts — <head> async coordinator on streamed pages
 import { startStreaming } from '@microsoft/webui-framework/streaming-runtime.js';
 import { streamingSpans } from '@microsoft/webui-framework/streaming/spans.js';
 import { streamingStaticHosts } from '@microsoft/webui-framework/streaming/static-hosts.js';
@@ -206,7 +210,18 @@ startStreaming({
 ```
 
 ```ts
-// web/index.ts
+// web/islands.ts — end-of-<body> runtime on streamed pages (no WebUIRouter)
+import { startRuntime } from '@microsoft/webui-framework/runtime.js';
+import { staticHosts } from '@microsoft/webui-framework/static-hosts.js';
+import { inlineStyles } from '@microsoft/webui-framework/styles/style.js';
+import './app-counter/app-counter.js';
+import './telemetry-feed/telemetry-feed.js';
+
+startRuntime({ styles: inlineStyles, staticHosts });
+```
+
+```ts
+// web/index.ts — end-of-<body> runtime + client router on buffered SPA pages
 import { startRuntime } from '@microsoft/webui-framework/runtime.js';
 import { staticHosts } from '@microsoft/webui-framework/static-hosts.js';
 import { inlineStyles } from '@microsoft/webui-framework/styles/style.js';
@@ -216,18 +231,16 @@ import {
   routeBoundaries,
   viewTransitions,
 } from '@microsoft/webui-delivery/router.js';
+import './app-counter/app-counter.js';
 
 startRuntime({ styles: inlineStyles, staticHosts });
 
-const EXCLUDE_PATHS = ['/stream', '/stream/live', '/stream/defer'];
-if (!document.querySelector('meta[name="webui-streaming"][content="1"]')) {
-  new WebUIRouter().start({
-    boundaries: routeBoundaries,
-    cache: navigationCache(),
-    excludePaths: EXCLUDE_PATHS,
-    transitions: viewTransitions,
-  });
-}
+new WebUIRouter().start({
+  boundaries: routeBoundaries,
+  cache: navigationCache(),
+  excludePaths: ['/stream'],
+  transitions: viewTransitions,
+});
 ```
 
 ## CSP3 Nonce Middleware (`webuiCspMiddleware`)
