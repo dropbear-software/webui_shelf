@@ -21,7 +21,8 @@ const Map<String, ({String name, String role, String metric})> _users =
 ///
 /// Set [streamStepDelay] to a positive [Duration] (for example 650 ms in the
 /// interactive demo CLI) so progressive `<boundary>` resolutions and live
-/// `slot.update` state transitions are easy to observe in the browser.
+/// [BoundaryResolution.updatable] state transitions are easy to observe in the
+/// browser.
 Handler buildExampleHandler({
   required WebUIDelivery delivery,
   required String publicDir,
@@ -92,21 +93,40 @@ Handler buildExampleHandler({
           onBoundary: (boundary) async {
             await pauseStep();
             if (boundary.name == 'summary') {
-              return RenderState.fromMap(const <String, Object?>{
-                'label': 'Summary Boundary Ready',
-              });
+              return BoundaryResolution.inline(
+                RenderState.fromMap(const <String, Object?>{
+                  'label': 'Summary Boundary Ready',
+                }),
+              );
             }
-            return RenderState.fromMap(const <String, Object?>{
-              'label': 'Final Boundary Complete',
-            });
+            return BoundaryResolution.inline(
+              RenderState.fromMap(const <String, Object?>{
+                'label': 'Final Boundary Complete',
+              }),
+            );
           },
         ),
       );
 
+  Stream<RenderState> liveStatusUpdates() async* {
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'label': 'Live Tick 1 — Syncing telemetry...',
+    });
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'label': 'Live Tick 2 — Warming cache...',
+    });
+    await pauseStep();
+    yield RenderState.fromMap(const <String, Object?>{
+      'label': 'Live Online — All systems nominal',
+    });
+  }
+
   final streamLiveHandler = const Pipeline()
       .addMiddleware(limiter.middleware)
       .addHandler(
-        (Request request) => delivery.streamSession(
+        (Request request) => delivery.streamHtml(
           request,
           requestPath: '/stream',
           initialState: RenderState.fromMap(<String, Object?>{
@@ -114,45 +134,22 @@ Handler buildExampleHandler({
             'title': 'Live Session — webui_shelf',
             'statusKey': 'live',
           }),
-          drive: (controller) async {
-            while (!controller.isDone && controller.pendingBoundary != null) {
-              final boundary = controller.pendingBoundary!;
-              if (boundary.name == 'live-status') {
-                final slot = await controller.resumeUpdatable(
-                  RenderState.fromMap(const <String, Object?>{
-                    'label': 'Connecting...',
-                  }),
-                );
-                if (slot != null) {
-                  await pauseStep();
-                  await slot.update(
-                    RenderState.fromMap(const <String, Object?>{
-                      'label': 'Live Tick 1 — Syncing telemetry...',
-                    }),
-                  );
-                  await pauseStep();
-                  await slot.update(
-                    RenderState.fromMap(const <String, Object?>{
-                      'label': 'Live Tick 2 — Warming cache...',
-                    }),
-                  );
-                  await pauseStep();
-                  await slot.update(
-                    RenderState.fromMap(const <String, Object?>{
-                      'label': 'Live Online — All systems nominal',
-                    }),
-                  );
-                }
-                await controller.advance();
-              } else {
-                await pauseStep();
-                await controller.resumeFinal(
-                  RenderState.fromMap(const <String, Object?>{
-                    'label': 'Live Summary Ready',
-                  }),
-                );
-              }
+          onBoundary: (boundary) {
+            if (boundary.name == 'live-status') {
+              return BoundaryResolution.updatable(
+                RenderState.fromMap(const <String, Object?>{
+                  'label': 'Connecting...',
+                }),
+                updates: liveStatusUpdates(),
+              );
             }
+            return BoundaryResolution.inline(
+              pauseStep().then(
+                (_) => RenderState.fromMap(const <String, Object?>{
+                  'label': 'Live Summary Ready',
+                }),
+              ),
+            );
           },
         ),
       );

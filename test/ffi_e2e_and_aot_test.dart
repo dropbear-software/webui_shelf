@@ -461,8 +461,10 @@ Future<void> main(List<String> args) async {
           'title': 'Stream AOT',
           'statusKey': 'aot',
         }),
-        onBoundary: (_) => RenderState.fromMap(
-          const <String, Object?>{'label': 'AOT Streamed'},
+        onBoundary: (_) => BoundaryResolution.inline(
+          RenderState.fromMap(
+            const <String, Object?>{'label': 'AOT Streamed'},
+          ),
         ),
       );
     }

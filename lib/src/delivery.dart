@@ -3,12 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:microsoft_webui/microsoft_webui.dart'
-    show
-        BoundaryResolver,
-        RenderOptions,
-        RenderState,
-        WebUIDocumentInjection,
-        WebUIRenderer;
+    show RenderOptions, RenderState, WebUIDocumentInjection, WebUIRenderer;
 import 'package:shelf/shelf.dart';
 
 import 'csp.dart';
@@ -442,18 +437,25 @@ final class WebUIDelivery {
     );
   }
 
-  /// Streams progressive UTF-8 HTML for `<boundary>` templates resolving slots
-  /// in final mode via [onBoundary].
+  /// Streams progressive UTF-8 HTML for `<boundary>` templates, resolving each
+  /// occurrence via [onBoundary] and [BoundaryResolution].
+  ///
+  /// Supports inline cursor commits ([BoundaryResolution.inline],
+  /// [BoundaryResolution.inlineCurrent]), out-of-order entry-document DPU
+  /// `<template for="wb{id}">` deferral ([BoundaryResolution.defer],
+  /// [BoundaryResolution.deferCurrent]), and live `Stream<RenderState>` updates
+  /// ([BoundaryResolution.updatable], [BoundaryResolution.updatableCurrent]).
   ///
   /// Allocates zero native streaming resources before `onListen`, preserves
-  /// `Zone.current` across deferred boundary callbacks, disables `shelf_io`
+  /// `Zone.current` across boundary and update callbacks, disables `shelf_io`
   /// output buffering, short-circuits `HEAD` and partial-`Accept` preflights,
-  /// and enforces [resolveTimeout] (with optional [onBoundaryFallback]) and
+  /// automatically downgrades the 129th updatable boundary to final mode, and
+  /// enforces [resolveTimeout] (with optional [onBoundaryFallback]) and
   /// [maxPauseDuration].
   Response streamHtml(
     Request request, {
     RenderState initialState = const RenderState.empty(),
-    required BoundaryResolver onBoundary,
+    required WebUIBoundaryHandler onBoundary,
     Duration? resolveTimeout,
     WebUIBoundaryFallback? onBoundaryFallback,
     Duration? maxPauseDuration,
@@ -464,48 +466,12 @@ final class WebUIDelivery {
     Map<String, String>? headers,
   }) => buildStreamHtmlResponse(
     renderer: renderer,
+    sessionOpener: _sessionOpener,
     request: request,
     initialState: initialState,
     onBoundary: onBoundary,
     resolveTimeout: resolveTimeout,
     onBoundaryFallback: onBoundaryFallback,
-    maxPauseDuration: maxPauseDuration,
-    defaultMaxPauseDuration: _defaultMaxPauseDuration,
-    defaultEntryId: _defaultEntryId,
-    basePath: _basePath,
-    defaultCacheControl: _defaultCacheControl,
-    onStreamDiagnostic: _onStreamDiagnostic,
-    entryId: entryId,
-    requestPath: requestPath,
-    nonce: nonce,
-    cacheControl: cacheControl,
-    headers: headers,
-  );
-
-  /// Streams progressive UTF-8 HTML for `<boundary>` templates requiring
-  /// live updatable `<boundary>` slots via [drive] and
-  /// [WebUIShelfStreamController].
-  ///
-  /// Allocates zero native streaming resources before `onListen`, preserves
-  /// `Zone.current` inside [drive], disables `shelf_io` output buffering,
-  /// enforces [maxPauseDuration] write-stall eviction, and automatically
-  /// downgrades the 129th updatable boundary to final mode.
-  Response streamSession(
-    Request request, {
-    RenderState initialState = const RenderState.empty(),
-    required Future<void> Function(WebUIShelfStreamController controller) drive,
-    Duration? maxPauseDuration,
-    String? entryId,
-    String? requestPath,
-    String? nonce,
-    String? cacheControl,
-    Map<String, String>? headers,
-  }) => buildStreamSessionResponse(
-    renderer: renderer,
-    sessionOpener: _sessionOpener,
-    request: request,
-    initialState: initialState,
-    drive: drive,
     maxPauseDuration: maxPauseDuration,
     defaultMaxPauseDuration: _defaultMaxPauseDuration,
     defaultEntryId: _defaultEntryId,
@@ -779,7 +745,7 @@ final class WebUIDelivery {
 }
 
 /// Package-internal test constructor exposing a custom [sessionOpener] seam for
-/// deterministic Tier 2 `streamSession` unit tests.
+/// deterministic [WebUIDelivery.streamHtml] unit tests without native FFI.
 WebUIDelivery createWebUIDeliveryForTesting(
   WebUIRenderer renderer, {
   String defaultEntryId = 'index.html',

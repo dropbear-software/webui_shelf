@@ -1,11 +1,11 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:microsoft_webui/microsoft_webui.dart'
     show
         BoundaryDescriptor,
         BoundaryMode,
-        BoundaryResolver,
         RenderOptions,
         RenderState,
         WebUIRenderer,
@@ -21,8 +21,17 @@ import 'negotiation.dart';
 
 const int _maxUpdatableBoundariesCap = 128;
 
-/// Fallback callback invoked when a `<boundary>` resolver in `streamHtml`
-/// throws an error or exceeds `resolveTimeout`.
+/// Resolves each `<boundary>` discovered during `WebUIDelivery.streamHtml`.
+///
+/// Avoid `await`ing slow futures inside an `async` handler before returning
+/// [BoundaryResolution.defer] or [BoundaryResolution.updatable]; pass the
+/// unawaited [Future] directly so shell flushing is not stalled.
+typedef WebUIBoundaryHandler = FutureOr<BoundaryResolution> Function(
+  BoundaryDescriptor boundary,
+);
+
+/// Fallback callback invoked when a `<boundary>` pre-commit resolution in
+/// `WebUIDelivery.streamHtml` throws an error or exceeds `resolveTimeout`.
 ///
 /// The returned [RenderState] is committed in `BoundaryMode.finalMode`.
 typedef WebUIBoundaryFallback = RenderState Function(
@@ -31,6 +40,151 @@ typedef WebUIBoundaryFallback = RenderState Function(
   StackTrace stackTrace,
 );
 
+/// Declarative per-`<boundary>` resolution strategy returned by
+/// [WebUIBoundaryHandler] in `WebUIDelivery.streamHtml`.
+sealed class BoundaryResolution {
+  /// Base const constructor for [BoundaryResolution] subtypes.
+  const BoundaryResolution();
+
+  /// Commits [state] inline at the current HTML cursor in
+  /// `BoundaryMode.finalMode` with zero `<template for>` or placeholder
+  /// overhead.
+  const factory BoundaryResolution.inline(FutureOr<RenderState> state) =
+      InlineBoundaryResolution;
+
+  /// Commits the boundary inline at the current HTML cursor against the
+  /// session's retained state (`resumeCurrent`, `BoundaryMode.finalMode`).
+  const factory BoundaryResolution.inlineCurrent() =
+      InlineCurrentBoundaryResolution;
+
+  /// Defers an entry-document boundary (`boundary.deferrable == true`) out of
+  /// order via `session.advance()`, flushing `<fallback>` (or `<?marker>`) and
+  /// the remaining document shell immediately, then commits [state] as a
+  /// `<template for="wb{id}">` patch at `body_end` in completion order.
+  ///
+  /// Requires a [Future] of [RenderState] so accidental `defer(await load())`
+  /// calls fail at compile time; use [BoundaryResolution.inline] for
+  /// synchronous data. Automatically falls back to inline resolution at the
+  /// cursor when `boundary.deferrable` is `false`.
+  const factory BoundaryResolution.defer(Future<RenderState> state) =
+      DeferBoundaryResolution;
+
+  /// Defers an entry-document boundary (`boundary.deferrable == true`) out of
+  /// order and commits against retained session state (`resumeCurrent`) at
+  /// `body_end` once optional [ready] completes.
+  ///
+  /// Automatically falls back to awaiting [ready] inline at the cursor when
+  /// `boundary.deferrable` is `false`.
+  const factory BoundaryResolution.deferCurrent([Future<void>? ready]) =
+      DeferCurrentBoundaryResolution;
+
+  /// Commits [initialState] in `BoundaryMode.updatable` (downgrading to
+  /// `BoundaryMode.finalMode` at WebUI's 128-updatable-boundary cap) and
+  /// streams each event from [updates] via `session.update`.
+  ///
+  /// When [defer] is `true` (the default) and `boundary.deferrable` is `true`,
+  /// parks the boundary during shell traversal so the full document shell and
+  /// trailing `<script>` tags flush immediately and sibling updatable streams
+  /// multiplex concurrently at `body_end`. When `boundary.deferrable` is
+  /// `false` or [defer] is `false`, commits inline at the cursor and drains
+  /// [updates] before advancing.
+  const factory BoundaryResolution.updatable(
+    FutureOr<RenderState> initialState, {
+    required Stream<RenderState> updates,
+    bool defer,
+  }) = UpdatableBoundaryResolution;
+
+  /// Commits initial HTML in `BoundaryMode.updatable` against the session's
+  /// retained state via `resumeCurrent` after optional [ready], then streams
+  /// each event from [updates] via `session.update`.
+  ///
+  /// Follows the same [defer] (`true` by default) and `boundary.deferrable`
+  /// rules as [BoundaryResolution.updatable].
+  const factory BoundaryResolution.updatableCurrent({
+    required Stream<RenderState> updates,
+    Future<void>? ready,
+    bool defer,
+  }) = UpdatableCurrentBoundaryResolution;
+}
+
+/// Resolves a `<boundary>` inline at the HTML cursor with an explicit [state].
+final class InlineBoundaryResolution extends BoundaryResolution {
+  /// Creates an [InlineBoundaryResolution] committing [state] in final mode.
+  const InlineBoundaryResolution(this.state);
+
+  /// Synchronous or asynchronous [RenderState] committed at the live cursor.
+  final FutureOr<RenderState> state;
+}
+
+/// Resolves a `<boundary>` inline at the HTML cursor against retained session
+/// state (`resumeCurrent`).
+final class InlineCurrentBoundaryResolution extends BoundaryResolution {
+  /// Creates an [InlineCurrentBoundaryResolution].
+  const InlineCurrentBoundaryResolution();
+}
+
+/// Defers an entry-document `<boundary>` out of order and commits [state] as a
+/// `<template for="wb{id}">` patch at `body_end`.
+final class DeferBoundaryResolution extends BoundaryResolution {
+  /// Creates a [DeferBoundaryResolution] wrapping an eager [state] future.
+  const DeferBoundaryResolution(this.state);
+
+  /// Asynchronous [RenderState] committed in completion order at `body_end`.
+  final Future<RenderState> state;
+}
+
+/// Defers an entry-document `<boundary>` out of order and commits against
+/// retained session state (`resumeCurrent`) at `body_end` after [ready].
+final class DeferCurrentBoundaryResolution extends BoundaryResolution {
+  /// Creates a [DeferCurrentBoundaryResolution] with an optional [ready] gate.
+  const DeferCurrentBoundaryResolution([this.ready]);
+
+  /// Optional prerequisite signal awaited before calling `resumeCurrent`.
+  final Future<void>? ready;
+}
+
+/// Commits [initialState] in updatable mode and streams subsequent patches from
+/// [updates].
+final class UpdatableBoundaryResolution extends BoundaryResolution {
+  /// Creates an [UpdatableBoundaryResolution] for [initialState] and [updates].
+  const UpdatableBoundaryResolution(
+    this.initialState, {
+    required this.updates,
+    this.defer = true,
+  });
+
+  /// Initial [RenderState] committed when opening the updatable boundary.
+  final FutureOr<RenderState> initialState;
+
+  /// Cold single-subscription stream of incremental `session.update` patches.
+  final Stream<RenderState> updates;
+
+  /// Whether to defer commitment and [updates] multiplexing until `body_end`
+  /// when `boundary.deferrable` is `true`.
+  final bool defer;
+}
+
+/// Commits initial HTML against retained session state (`resumeCurrent`) in
+/// updatable mode after optional [ready] and streams patches from [updates].
+final class UpdatableCurrentBoundaryResolution extends BoundaryResolution {
+  /// Creates an [UpdatableCurrentBoundaryResolution] for [updates].
+  const UpdatableCurrentBoundaryResolution({
+    required this.updates,
+    this.ready,
+    this.defer = true,
+  });
+
+  /// Cold single-subscription stream of incremental `session.update` patches.
+  final Stream<RenderState> updates;
+
+  /// Optional prerequisite signal awaited before calling `resumeCurrent`.
+  final Future<void>? ready;
+
+  /// Whether to defer commitment and [updates] multiplexing until `body_end`
+  /// when `boundary.deferrable` is `true`.
+  final bool defer;
+}
+
 /// Package-internal interface wrapping [WebUIStreamingSession] so unit tests
 /// can inject deterministic session fakes despite [WebUIStreamingSession] being
 /// a `final class`.
@@ -38,19 +192,30 @@ abstract interface class WebUIStreamSessionHandle {
   /// Whether [close] has been invoked on this session handle.
   bool get isClosed;
 
+  /// Number of deferred `<boundary>` occurrences still awaiting [resume] or
+  /// [resumeCurrent].
+  int get deferredCount;
+
   /// Renders initial HTML using [initialState] up to the first `<boundary>`
   /// occurrence or terminal completion.
   WebUIStreamingStep start(RenderState initialState);
 
-  /// Commits pending [boundaryInstanceId] with [state] in [mode].
+  /// Commits pending or deferred [boundaryInstanceId] with [state] in [mode].
   WebUIStreamingStep resume(
     int boundaryInstanceId,
     RenderState state, {
     BoundaryMode mode = BoundaryMode.finalMode,
   });
 
-  /// Advances rendering after [resume] to the next `<boundary>` occurrence or
-  /// terminal completion.
+  /// Commits pending or deferred [boundaryInstanceId] against retained session
+  /// state in [mode].
+  WebUIStreamingStep resumeCurrent(
+    int boundaryInstanceId, {
+    BoundaryMode mode = BoundaryMode.finalMode,
+  });
+
+  /// Advances past a committed boundary, defers a pending deferrable boundary,
+  /// or emits the terminal record once all deferred boundaries have resumed.
   WebUIStreamingStep advance();
 
   /// Emits an incremental UTF-8 HTML patch for an updatable
@@ -81,6 +246,9 @@ final class _NativeStreamSessionAdapter implements WebUIStreamSessionHandle {
   bool get isClosed => _session.isClosed;
 
   @override
+  int get deferredCount => _session.deferredCount;
+
+  @override
   WebUIStreamingStep start(RenderState initialState) =>
       _session.start(initialState);
 
@@ -90,6 +258,12 @@ final class _NativeStreamSessionAdapter implements WebUIStreamSessionHandle {
     RenderState state, {
     BoundaryMode mode = BoundaryMode.finalMode,
   }) => _session.resume(boundaryInstanceId, state, mode: mode);
+
+  @override
+  WebUIStreamingStep resumeCurrent(
+    int boundaryInstanceId, {
+    BoundaryMode mode = BoundaryMode.finalMode,
+  }) => _session.resumeCurrent(boundaryInstanceId, mode: mode);
 
   @override
   WebUIStreamingStep advance() => _session.advance();
@@ -102,342 +276,104 @@ final class _NativeStreamSessionAdapter implements WebUIStreamSessionHandle {
   void close() => _session.close();
 }
 
-/// Single-driver session controller passed to `WebUIDelivery.streamSession` for
-/// driving progressive `<boundary>` rendering and live updatable slots safely.
-///
-/// Encapsulates chunk flushing, event-queue yielding, pause backpressure,
-/// automatic 129th-updatable-boundary downgrade to final mode, and native
-/// session teardown so callers never manipulate raw native session handles.
-final class WebUIShelfStreamController {
-  WebUIShelfStreamController._({
-    required this.request,
-    required this._session,
-    required this._entryId,
-    required this._requestPath,
-    required this._waitIfPaused,
-    required this._emitChunk,
-    required this._checkCancelled,
-    required this._cancelledFuture,
-    required this._emitDiagnostic,
-    required this._onFatalError,
-  });
+final class _ResolvedCommit {
+  const _ResolvedCommit.withState(this.state, {this.updates})
+    : useCurrent = false;
 
-  /// Incoming Shelf HTTP [Request] being streamed.
-  final Request request;
+  const _ResolvedCommit.current({this.updates})
+    : state = null,
+      useCurrent = true;
 
-  final WebUIStreamSessionHandle _session;
-  final String _entryId;
-  final String _requestPath;
-  final Future<void> Function() _waitIfPaused;
-  final Future<bool> Function(Uint8List bytes) _emitChunk;
-  final bool Function() _checkCancelled;
-  final Future<void> _cancelledFuture;
-  final void Function(WebUIStreamDiagnostic diagnostic) _emitDiagnostic;
-  final void Function(Object error, StackTrace stackTrace) _onFatalError;
-  final _AsyncTurnLock _lock = _AsyncTurnLock();
-  final List<WebUIUpdatableSlot> _issuedSlots = <WebUIUpdatableSlot>[];
+  final RenderState? state;
+  final bool useCurrent;
+  final Stream<RenderState>? updates;
+}
 
-  BoundaryDescriptor? _pendingBoundary;
-  bool _isDone = false;
-  int _committedUpdatableCount = 0;
+final class _ReadyDeferredItem {
+  const _ReadyDeferredItem(this.boundary, this.commit);
 
-  /// Whether the client disconnected or the stream was evicted due to a
-  /// write-stall pause timeout.
-  bool get isCancelled => _checkCancelled();
+  final BoundaryDescriptor boundary;
+  final _ResolvedCommit commit;
+}
 
-  /// Completes when [isCancelled] becomes `true`.
-  Future<void> get cancelled => _cancelledFuture;
+final class _ActiveUpdatesHandle {
+  final Completer<void> done = Completer<void>();
+  StreamSubscription<RenderState>? _subscription;
+  bool _pausedByController = false;
 
-  /// Whether WebUI has emitted the closing HTML tail and terminal record.
-  bool get isDone => _isDone;
-
-  /// Currently suspended `<boundary>` occurrence awaiting [resumeFinal] or
-  /// [resumeUpdatable], or `null` when no boundary is pending.
-  BoundaryDescriptor? get pendingBoundary => _pendingBoundary;
-
-  /// Number of `<boundary>` occurrences committed in updatable mode during this
-  /// session (`0..128`).
-  int get committedUpdatableCount => _committedUpdatableCount;
-
-  /// Commits [pendingBoundary] with [state] in final mode, flushes its HTML
-  /// chunk, and advances to the next suspended `<boundary>` or terminal
-  /// completion.
-  ///
-  /// Returns the next [BoundaryDescriptor], or `null` when [isDone] becomes
-  /// `true`.
-  Future<BoundaryDescriptor?> resumeFinal(RenderState state) =>
-      _lock.synchronized(() async {
-        if (isCancelled) {
-          throw const _StreamAbortedSignal();
-        }
-        if (_isDone) {
-          throw StateError('Streaming session has already completed.');
-        }
-        final boundary = _pendingBoundary;
-        if (boundary == null) {
-          throw StateError(
-            'No pending <boundary> awaiting resume; call advance() first.',
-          );
-        }
-
-        await _waitIfPaused();
-        if (isCancelled) {
-          throw const _StreamAbortedSignal();
-        }
-
-        _pendingBoundary = null;
-        final WebUIStreamingStep resumedStep;
-        try {
-          resumedStep = _session.resume(
-            boundary.instanceId,
-            state,
-            mode: BoundaryMode.finalMode,
-          );
-        } catch (error, stackTrace) {
-          _onFatalError(error, stackTrace);
-          rethrow;
-        }
-
-        if (resumedStep.done) {
-          _markDoneAndDeactivateAllSlots();
-        }
-        if (!await _emitChunk(resumedStep.bytes)) {
-          throw const _StreamAbortedSignal();
-        }
-        if (_isDone) {
-          return null;
-        }
-
-        await _waitIfPaused();
-        if (isCancelled) {
-          throw const _StreamAbortedSignal();
-        }
-
-        final WebUIStreamingStep nextStep;
-        try {
-          nextStep = _session.advance();
-        } catch (error, stackTrace) {
-          _onFatalError(error, stackTrace);
-          rethrow;
-        }
-
-        _pendingBoundary = nextStep.boundary;
-        if (nextStep.done) {
-          _markDoneAndDeactivateAllSlots();
-        }
-        if (!await _emitChunk(nextStep.bytes)) {
-          throw const _StreamAbortedSignal();
-        }
-        return _pendingBoundary;
-      });
-
-  /// Commits [pendingBoundary] with [initialState] in updatable mode and
-  /// flushes its initial HTML chunk without advancing.
-  ///
-  /// Returns a live [WebUIUpdatableSlot] for pushing out-of-band updates before
-  /// or across subsequent boundaries. When [committedUpdatableCount] has
-  /// already reached WebUI's 128-updatable-boundary protocol cap, automatically
-  /// commits [initialState] in final mode, emits
-  /// [WebUIUpdatableCapDowngradedDiagnostic], and returns `null`.
-  ///
-  /// Never calls [advance] internally even when downgrading at the 128 cap;
-  /// callers always invoke `await controller.advance()` to proceed to the next
-  /// boundary or terminal completion.
-  Future<WebUIUpdatableSlot?> resumeUpdatable(RenderState initialState) =>
-      _lock.synchronized(() async {
-        if (isCancelled) {
-          throw const _StreamAbortedSignal();
-        }
-        if (_isDone) {
-          throw StateError('Streaming session has already completed.');
-        }
-        final boundary = _pendingBoundary;
-        if (boundary == null) {
-          throw StateError(
-            'No pending <boundary> awaiting resume; call advance() first.',
-          );
-        }
-
-        await _waitIfPaused();
-        if (isCancelled) {
-          throw const _StreamAbortedSignal();
-        }
-
-        _pendingBoundary = null;
-
-        if (_committedUpdatableCount >= _maxUpdatableBoundariesCap) {
-          final WebUIStreamingStep downgradedStep;
-          try {
-            downgradedStep = _session.resume(
-              boundary.instanceId,
-              initialState,
-              mode: BoundaryMode.finalMode,
-            );
-          } catch (error, stackTrace) {
-            _onFatalError(error, stackTrace);
-            rethrow;
-          }
-
-          if (downgradedStep.done) {
-            _markDoneAndDeactivateAllSlots();
-          }
-          _emitDiagnostic(
-            WebUIUpdatableCapDowngradedDiagnostic(
-              entryId: _entryId,
-              requestPath: _requestPath,
-              boundary: boundary,
-              cap: _maxUpdatableBoundariesCap,
-            ),
-          );
-          if (!await _emitChunk(downgradedStep.bytes)) {
-            throw const _StreamAbortedSignal();
-          }
-          return null;
-        }
-
-        final WebUIStreamingStep resumedStep;
-        try {
-          resumedStep = _session.resume(
-            boundary.instanceId,
-            initialState,
-            mode: BoundaryMode.updatable,
-          );
-        } catch (error, stackTrace) {
-          _onFatalError(error, stackTrace);
-          rethrow;
-        }
-
-        _committedUpdatableCount++;
-        final slot = WebUIUpdatableSlot._(descriptor: boundary, owner: this);
-        _issuedSlots.add(slot);
-
-        if (resumedStep.done) {
-          _markDoneAndDeactivateAllSlots();
-        }
-        if (!await _emitChunk(resumedStep.bytes)) {
-          throw const _StreamAbortedSignal();
-        }
-        return slot;
-      });
-
-  /// Advances rendering after [resumeUpdatable] to the next suspended
-  /// `<boundary>` occurrence or terminal document completion.
-  ///
-  /// Returns the next [BoundaryDescriptor], or `null` when [isDone] becomes
-  /// `true`.
-  Future<BoundaryDescriptor?> advance() => _lock.synchronized(() async {
-    if (isCancelled) {
-      throw const _StreamAbortedSignal();
-    }
-    if (_isDone) {
-      return null;
-    }
-    if (_pendingBoundary != null) {
-      throw StateError(
-        'Cannot advance() while pendingBoundary is unresolved; call '
-        'resumeFinal() or resumeUpdatable() first.',
-      );
-    }
-
-    await _waitIfPaused();
-    if (isCancelled) {
-      throw const _StreamAbortedSignal();
-    }
-
-    final WebUIStreamingStep nextStep;
-    try {
-      nextStep = _session.advance();
-    } catch (error, stackTrace) {
-      _onFatalError(error, stackTrace);
-      rethrow;
-    }
-
-    _pendingBoundary = nextStep.boundary;
-    if (nextStep.done) {
-      _markDoneAndDeactivateAllSlots();
-    }
-    if (!await _emitChunk(nextStep.bytes)) {
-      throw const _StreamAbortedSignal();
-    }
-    return _pendingBoundary;
-  });
-
-  Future<bool> _updateSlot(WebUIUpdatableSlot slot, RenderState patch) {
-    if (!slot._isActive || _isDone || isCancelled) {
-      return Future<bool>.value(false);
-    }
-    return _lock.synchronized(() async {
-      if (!slot._isActive || _isDone || isCancelled) {
-        return false;
-      }
-      await _waitIfPaused();
-      if (!slot._isActive || _isDone || isCancelled) {
-        return false;
-      }
-
-      final Uint8List patchBytes;
-      try {
-        patchBytes = _session.update(slot.descriptor.instanceId, patch);
-      } catch (error, stackTrace) {
-        _onFatalError(error, stackTrace);
-        rethrow;
-      }
-
-      return _emitChunk(patchBytes);
-    });
-  }
-
-  void _applyInitialStep(WebUIStreamingStep initialStep) {
-    _pendingBoundary = initialStep.boundary;
-    if (initialStep.done) {
-      _markDoneAndDeactivateAllSlots();
+  void listen(
+    Stream<RenderState> updates, {
+    required void Function(RenderState patch) onData,
+    required void Function(Object error, StackTrace stackTrace) onError,
+    required void Function() onDone,
+    required bool Function() isControllerPaused,
+  }) {
+    _subscription = updates.listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: true,
+    );
+    if (isControllerPaused() && !_pausedByController && _subscription != null) {
+      _pausedByController = true;
+      _subscription!.pause();
     }
   }
 
-  void _markDoneAndDeactivateAllSlots() {
-    _isDone = true;
-    _deactivateAllSlots();
+  void pauseForTurn(
+    Future<void> turnFuture, {
+    required void Function(Future<void> turn) onBeforeAttach,
+  }) {
+    if (_subscription != null) {
+      _subscription!.pause(turnFuture);
+    } else {
+      onBeforeAttach(turnFuture);
+    }
   }
 
-  void _deactivateAllSlots() {
-    for (final slot in _issuedSlots) {
-      slot._isActive = false;
+  void pauseForController() {
+    if (!_pausedByController && _subscription != null) {
+      _pausedByController = true;
+      _subscription!.pause();
     }
+  }
+
+  void resumeFromController() {
+    if (_pausedByController) {
+      _pausedByController = false;
+      _subscription?.resume();
+    }
+  }
+
+  void detachCompleted() {
+    _subscription = null;
+    _pausedByController = false;
+    completeDone();
+  }
+
+  void completeDone() {
+    if (!done.isCompleted) {
+      done.complete();
+    }
+  }
+
+  Future<void>? cancel() {
+    final cancelFuture = _subscription?.cancel();
+    _subscription = null;
+    _pausedByController = false;
+    completeDone();
+    return cancelFuture;
   }
 }
 
-/// Handle representing a `<boundary>` occurrence committed in updatable mode by
-/// [WebUIShelfStreamController.resumeUpdatable].
-final class WebUIUpdatableSlot {
-  WebUIUpdatableSlot._({required this.descriptor, required this._owner});
-
-  /// Metadata identifying the committed `<boundary>` occurrence.
-  final BoundaryDescriptor descriptor;
-
-  final WebUIShelfStreamController _owner;
-  bool _isActive = true;
-
-  /// Whether this slot remains open for live [update] patches.
-  ///
-  /// Becomes `false` automatically when the parent stream completes, aborts, or
-  /// disconnects.
-  bool get isActive => _isActive && !_owner.isDone && !_owner.isCancelled;
-
-  /// Emits and flushes an incremental UTF-8 HTML [patch] for this `<boundary>`.
-  ///
-  /// Returns `false` (performing zero FFI calls) when [isActive] is `false`,
-  /// [WebUIShelfStreamController.isDone] is `true`, or the client has
-  /// disconnected. Returns `true` once [patch] has been committed and flushed.
-  Future<bool> update(RenderState patch) => _owner._updateSlot(this, patch);
-}
-
-/// Executes preflight validation and builds a Tier 1 `BoundaryMode.finalMode`
-/// progressive streaming Shelf [Response].
+/// Executes preflight validation and builds a unified two-phase progressive
+/// streaming Shelf [Response] driven by [onBoundary] and [BoundaryResolution].
 Response buildStreamHtmlResponse({
   required WebUIRenderer renderer,
+  required WebUIStreamSessionOpener sessionOpener,
   required Request request,
   required RenderState initialState,
-  required BoundaryResolver onBoundary,
+  required WebUIBoundaryHandler onBoundary,
   required Duration? resolveTimeout,
   required WebUIBoundaryFallback? onBoundaryFallback,
   required Duration? maxPauseDuration,
@@ -487,282 +423,15 @@ Response buildStreamHtmlResponse({
   final renderOptions = preflight.renderOptions!;
   final effectiveMaxPause = preflight.effectiveMaxPause!;
 
-  StreamSubscription<Uint8List>? upstreamSub;
-  Timer? pauseTimer;
-  var isClientCancelled = false;
-  var isWriteStallAborted = false;
-  var isCompletedNormally = false;
-  var terminalDiagnosticEmitted = false;
-  late final StreamController<List<int>> controller;
-
-  void emitDiagnostic(WebUIStreamDiagnostic diagnostic) {
-    if (onStreamDiagnostic == null) {
-      return;
-    }
-    capturedZone.run(() {
-      onStreamDiagnostic(diagnostic);
-    });
-  }
-
-  void emitTerminalDiagnosticOnce(WebUIStreamDiagnostic diagnostic) {
-    if (terminalDiagnosticEmitted) {
-      return;
-    }
-    terminalDiagnosticEmitted = true;
-    emitDiagnostic(diagnostic);
-  }
-
-  void completeStreamDone() {
-    if (!streamDoneCompleter.isCompleted) {
-      streamDoneCompleter.complete();
-    }
-  }
-
-  FutureOr<RenderState> resolveBoundaryInZone(BoundaryDescriptor boundary) =>
-      capturedZone.run(() async {
-        if (isClientCancelled || isWriteStallAborted) {
-          throw const _StreamAbortedSignal();
-        }
-        try {
-          final outcome = onBoundary(boundary);
-          if (outcome is RenderState) {
-            return outcome;
-          }
-          return await _raceWithTimeoutAndAbort<RenderState>(
-            outcome,
-            timeout: resolveTimeout,
-            abortFuture: abortCompleter.future,
-          );
-        } on _StreamAbortedSignal {
-          rethrow;
-        } catch (error, stackTrace) {
-          if (isClientCancelled || isWriteStallAborted) {
-            throw const _StreamAbortedSignal();
-          }
-          if (onBoundaryFallback == null) {
-            Error.throwWithStackTrace(error, stackTrace);
-          }
-          final fallbackState = onBoundaryFallback(boundary, error, stackTrace);
-          emitDiagnostic(
-            WebUIBoundaryFallbackDiagnostic(
-              entryId: effectiveEntryId,
-              requestPath: resolvedPath,
-              boundary: boundary,
-              error: error,
-              stackTrace: stackTrace,
-            ),
-          );
-          return fallbackState;
-        }
-      });
-
-  controller = StreamController<List<int>>(
-    onListen: () {
-      capturedZone.run(() {
-        final Stream<Uint8List> rawStream;
-        try {
-          rawStream = renderer.streamBytes(
-            initialState,
-            options: renderOptions,
-            onBoundary: resolveBoundaryInZone,
-          );
-        } catch (error, stackTrace) {
-          emitTerminalDiagnosticOnce(
-            WebUIFatalTruncationDiagnostic(
-              entryId: effectiveEntryId,
-              requestPath: resolvedPath,
-              error: error,
-              stackTrace: stackTrace,
-            ),
-          );
-          if (!controller.isClosed) {
-            unawaited(controller.close());
-          }
-          completeStreamDone();
-          return;
-        }
-
-        upstreamSub = rawStream.listen(
-          (chunk) {
-            if (!isClientCancelled &&
-                !isWriteStallAborted &&
-                !controller.isClosed &&
-                chunk.isNotEmpty) {
-              controller.add(chunk);
-            }
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            pauseTimer?.cancel();
-            pauseTimer = null;
-            if (!abortCompleter.isCompleted) {
-              abortCompleter.complete();
-            }
-            final cancelFuture = upstreamSub?.cancel();
-            upstreamSub = null;
-            if (cancelFuture != null) {
-              unawaited(cancelFuture);
-            }
-            if (error is! _StreamAbortedSignal &&
-                !isClientCancelled &&
-                !isWriteStallAborted) {
-              emitTerminalDiagnosticOnce(
-                WebUIFatalTruncationDiagnostic(
-                  entryId: effectiveEntryId,
-                  requestPath: resolvedPath,
-                  error: error,
-                  stackTrace: stackTrace,
-                ),
-              );
-            }
-            if (!controller.isClosed) {
-              unawaited(controller.close());
-            }
-            completeStreamDone();
-          },
-          onDone: () async {
-            isCompletedNormally = true;
-            pauseTimer?.cancel();
-            pauseTimer = null;
-            upstreamSub = null;
-            if (!abortCompleter.isCompleted) {
-              abortCompleter.complete();
-            }
-            if (!isClientCancelled &&
-                !isWriteStallAborted &&
-                !controller.isClosed) {
-              await controller.close();
-            } else if (!controller.isClosed) {
-              unawaited(controller.close());
-            }
-            completeStreamDone();
-          },
-          cancelOnError: true,
-        );
-      });
-    },
-    onPause: () {
-      upstreamSub?.pause();
-      pauseTimer ??= capturedZone.run(
-        () => Timer(effectiveMaxPause, () {
-          pauseTimer = null;
-          if (isClientCancelled || isCompletedNormally || isWriteStallAborted) {
-            return;
-          }
-          isWriteStallAborted = true;
-          if (!abortCompleter.isCompleted) {
-            abortCompleter.complete();
-          }
-          final cancelFuture = upstreamSub?.cancel();
-          upstreamSub = null;
-          if (cancelFuture != null) {
-            unawaited(cancelFuture);
-          }
-          emitTerminalDiagnosticOnce(
-            WebUIWriteStallTimeoutDiagnostic(
-              entryId: effectiveEntryId,
-              requestPath: resolvedPath,
-              maxPauseDuration: effectiveMaxPause,
-            ),
-          );
-          if (!controller.isClosed) {
-            unawaited(controller.close());
-          }
-          completeStreamDone();
-        }),
-      );
-    },
-    onResume: () {
-      pauseTimer?.cancel();
-      pauseTimer = null;
-      if (!isClientCancelled && !isWriteStallAborted) {
-        upstreamSub?.resume();
-      }
-    },
-    onCancel: () {
-      pauseTimer?.cancel();
-      pauseTimer = null;
-      if (!isCompletedNormally && !isWriteStallAborted && !isClientCancelled) {
-        isClientCancelled = true;
-        emitTerminalDiagnosticOnce(
-          WebUIClientDisconnectedDiagnostic(
-            entryId: effectiveEntryId,
-            requestPath: resolvedPath,
-          ),
-        );
-      } else {
-        isClientCancelled = true;
-      }
-      if (!abortCompleter.isCompleted) {
-        abortCompleter.complete();
-      }
-      final cancelFuture = upstreamSub?.cancel();
-      upstreamSub = null;
-      completeStreamDone();
-      return cancelFuture;
-    },
-  );
-
-  return Response.ok(
-    controller.stream,
-    headers: preflight.responseHeaders!,
-    context: <String, Object>{
-      shelfIoBufferOutputContextKey: false,
-      webuiStreamDoneContextKey: streamDoneCompleter.future,
-    },
-  );
-}
-
-/// Executes preflight validation and builds a Tier 2 `BoundaryMode.updatable`
-/// progressive streaming Shelf [Response] driven by [drive].
-Response buildStreamSessionResponse({
-  required WebUIRenderer renderer,
-  required WebUIStreamSessionOpener sessionOpener,
-  required Request request,
-  required RenderState initialState,
-  required Future<void> Function(WebUIShelfStreamController controller) drive,
-  required Duration? maxPauseDuration,
-  required Duration defaultMaxPauseDuration,
-  required String defaultEntryId,
-  required String? basePath,
-  required String defaultCacheControl,
-  required WebUIStreamDiagnosticCallback? onStreamDiagnostic,
-  required String? entryId,
-  required String? requestPath,
-  required String? nonce,
-  required String? cacheControl,
-  required Map<String, String>? headers,
-}) {
-  final preflight = _runStreamingPreflight(
-    renderer: renderer,
-    request: request,
-    maxPauseDuration: maxPauseDuration,
-    defaultMaxPauseDuration: defaultMaxPauseDuration,
-    defaultEntryId: defaultEntryId,
-    basePath: basePath,
-    defaultCacheControl: defaultCacheControl,
-    entryId: entryId,
-    requestPath: requestPath,
-    nonce: nonce,
-    cacheControl: cacheControl,
-    headers: headers,
-  );
-  final shortCircuit = preflight.shortCircuitResponse;
-  if (shortCircuit != null) {
-    return shortCircuit;
-  }
-
-  final capturedZone = Zone.current;
-  final streamDoneCompleter = Completer<void>();
-  final cancelledCompleter = Completer<void>();
-  final effectiveEntryId = preflight.entryId!;
-  final resolvedPath = preflight.resolvedPath!;
-  final renderOptions = preflight.renderOptions!;
-  final effectiveMaxPause = preflight.effectiveMaxPause!;
+  final lock = _AsyncTurnLock();
+  final readyDeferred = Queue<_ReadyDeferredItem>();
+  final activeUpdateHandles = <_ActiveUpdatesHandle>{};
 
   WebUIStreamSessionHandle? session;
-  WebUIShelfStreamController? shelfController;
   Completer<void>? resumeCompleter;
+  Completer<void>? phase2Signal;
   Timer? pauseTimer;
+  var committedUpdatableCount = 0;
   var isClientCancelled = false;
   var isWriteStallAborted = false;
   var isCompletedNormally = false;
@@ -803,10 +472,50 @@ Response buildStreamSessionResponse({
     }
   }
 
-  void recordFatalError(Object error, StackTrace stackTrace) {
+  void notifyPhase2() {
+    final pending = phase2Signal;
+    phase2Signal = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete();
+    }
+  }
+
+  Future<void>? cancelAllUpdateHandles() {
+    if (activeUpdateHandles.isEmpty) {
+      return null;
+    }
+    final snapshot = activeUpdateHandles.toList(growable: false);
+    activeUpdateHandles.clear();
+    final futures = <Future<void>>[];
+    for (final handle in snapshot) {
+      final cancelFuture = handle.cancel();
+      if (cancelFuture != null) {
+        futures.add(cancelFuture);
+      }
+    }
+    if (futures.isEmpty) {
+      return null;
+    }
+    return futures.length == 1 ? futures.single : Future.wait(futures);
+  }
+
+  void triggerFatalAbort(Object error, StackTrace stackTrace) {
+    if (hasFatalError) {
+      return;
+    }
     hasFatalError = true;
-    shelfController?._deactivateAllSlots();
+    pauseTimer?.cancel();
+    pauseTimer = null;
+    if (!abortCompleter.isCompleted) {
+      abortCompleter.complete();
+    }
+    final cancelFuture = cancelAllUpdateHandles();
+    if (cancelFuture != null) {
+      unawaited(cancelFuture);
+    }
     session?.close();
+    wakePausedWaiters();
+    notifyPhase2();
     if (!isAborted()) {
       emitTerminalDiagnosticOnce(
         WebUIFatalTruncationDiagnostic(
@@ -817,6 +526,10 @@ Response buildStreamSessionResponse({
         ),
       );
     }
+    if (!controller.isClosed) {
+      unawaited(controller.close());
+    }
+    completeStreamDone();
   }
 
   Future<void> waitIfPaused() async {
@@ -836,63 +549,500 @@ Response buildStreamSessionResponse({
     return !isAborted() && !hasFatalError;
   }
 
+  Duration? remainingBudget(Stopwatch? watch) {
+    if (resolveTimeout == null || watch == null) {
+      return null;
+    }
+    final remaining = resolveTimeout - watch.elapsed;
+    return remaining <= Duration.zero ? Duration.zero : remaining;
+  }
+
+  RenderState? recoverPreCommitFailure(
+    BoundaryDescriptor boundary,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    if (isAborted() || hasFatalError) {
+      return null;
+    }
+    if (onBoundaryFallback == null) {
+      triggerFatalAbort(error, stackTrace);
+      return null;
+    }
+    final RenderState fallbackState;
+    try {
+      fallbackState = capturedZone.run(
+        () => onBoundaryFallback(boundary, error, stackTrace),
+      );
+    } catch (fallbackError, fallbackStack) {
+      triggerFatalAbort(fallbackError, fallbackStack);
+      return null;
+    }
+    emitDiagnostic(
+      WebUIBoundaryFallbackDiagnostic(
+        entryId: effectiveEntryId,
+        requestPath: resolvedPath,
+        boundary: boundary,
+        error: error,
+        stackTrace: stackTrace,
+      ),
+    );
+    return fallbackState;
+  }
+
+  Future<_ResolvedCommit?> settleResolutionPreCommit(
+    BoundaryDescriptor boundary,
+    BoundaryResolution resolution,
+    Stopwatch? watch,
+  ) async {
+    try {
+      switch (resolution) {
+        case InlineBoundaryResolution(:final state):
+          final resolved = state is RenderState
+              ? state
+              : await _raceWithTimeoutAndAbort<RenderState>(
+                  state,
+                  timeout: remainingBudget(watch),
+                  abortFuture: abortCompleter.future,
+                );
+          return _ResolvedCommit.withState(resolved);
+
+        case InlineCurrentBoundaryResolution():
+          return const _ResolvedCommit.current();
+
+        case DeferBoundaryResolution(:final state):
+          final resolved = await _raceWithTimeoutAndAbort<RenderState>(
+            state,
+            timeout: remainingBudget(watch),
+            abortFuture: abortCompleter.future,
+          );
+          return _ResolvedCommit.withState(resolved);
+
+        case DeferCurrentBoundaryResolution(:final ready):
+          if (ready != null) {
+            await _raceWithTimeoutAndAbort<void>(
+              ready,
+              timeout: remainingBudget(watch),
+              abortFuture: abortCompleter.future,
+            );
+          }
+          return const _ResolvedCommit.current();
+
+        case UpdatableBoundaryResolution(:final initialState, :final updates):
+          final resolved = initialState is RenderState
+              ? initialState
+              : await _raceWithTimeoutAndAbort<RenderState>(
+                  initialState,
+                  timeout: remainingBudget(watch),
+                  abortFuture: abortCompleter.future,
+                );
+          return _ResolvedCommit.withState(resolved, updates: updates);
+
+        case UpdatableCurrentBoundaryResolution(:final updates, :final ready):
+          if (ready != null) {
+            await _raceWithTimeoutAndAbort<void>(
+              ready,
+              timeout: remainingBudget(watch),
+              abortFuture: abortCompleter.future,
+            );
+          }
+          return _ResolvedCommit.current(updates: updates);
+      }
+    } on _StreamAbortedSignal {
+      return null;
+    } catch (error, stackTrace) {
+      final fallback = recoverPreCommitFailure(boundary, error, stackTrace);
+      if (fallback == null) {
+        return null;
+      }
+      return _ResolvedCommit.withState(fallback);
+    }
+  }
+
+  void attachUpdatesSubscription(
+    WebUIStreamSessionHandle activeSession,
+    int instanceId,
+    Stream<RenderState> updates,
+    _ActiveUpdatesHandle handle,
+  ) {
+    if (isAborted() || hasFatalError || !activeUpdateHandles.contains(handle)) {
+      activeUpdateHandles.remove(handle);
+      handle.completeDone();
+      return;
+    }
+
+    capturedZone.run(() {
+      Future<void>? syncInitialTurn;
+      try {
+        handle.listen(
+          updates,
+          onData: (patch) {
+            if (isAborted() || hasFatalError) {
+              return;
+            }
+            final turnFuture = lock.synchronized(() async {
+              if (isAborted() || hasFatalError || activeSession.isClosed) {
+                return;
+              }
+              await waitIfPaused();
+              if (isAborted() || hasFatalError || activeSession.isClosed) {
+                return;
+              }
+              final Uint8List patchBytes;
+              try {
+                patchBytes = activeSession.update(instanceId, patch);
+              } catch (error, stackTrace) {
+                triggerFatalAbort(error, stackTrace);
+                return;
+              }
+              await emitChunk(patchBytes);
+            });
+            handle.pauseForTurn(
+              turnFuture,
+              onBeforeAttach: (turn) {
+                syncInitialTurn = turn;
+              },
+            );
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            activeUpdateHandles.remove(handle);
+            handle.detachCompleted();
+            triggerFatalAbort(error, stackTrace);
+          },
+          onDone: () {
+            unawaited(
+              lock.synchronized(() async {
+                activeUpdateHandles.remove(handle);
+                handle.detachCompleted();
+                notifyPhase2();
+              }),
+            );
+          },
+          isControllerPaused: () => resumeCompleter != null,
+        );
+        if (syncInitialTurn != null) {
+          handle.pauseForTurn(syncInitialTurn!, onBeforeAttach: (_) {});
+        }
+      } catch (error, stackTrace) {
+        activeUpdateHandles.remove(handle);
+        handle.detachCompleted();
+        triggerFatalAbort(error, stackTrace);
+      }
+    });
+  }
+
+  Future<({bool ok, bool stepDone, _ActiveUpdatesHandle? updatesHandle})>
+  commitBoundaryLocked(
+    WebUIStreamSessionHandle activeSession,
+    BoundaryDescriptor boundary,
+    _ResolvedCommit commit,
+  ) => lock.synchronized(() async {
+    if (isAborted() || hasFatalError || activeSession.isClosed) {
+      return (ok: false, stepDone: false, updatesHandle: null);
+    }
+    await waitIfPaused();
+    if (isAborted() || hasFatalError || activeSession.isClosed) {
+      return (ok: false, stepDone: false, updatesHandle: null);
+    }
+
+    var mode = BoundaryMode.finalMode;
+    var downgradedAtCap = false;
+    if (commit.updates != null) {
+      if (committedUpdatableCount < _maxUpdatableBoundariesCap) {
+        mode = BoundaryMode.updatable;
+      } else {
+        downgradedAtCap = true;
+      }
+    }
+
+    final WebUIStreamingStep resumedStep;
+    try {
+      resumedStep = commit.useCurrent
+          ? activeSession.resumeCurrent(boundary.instanceId, mode: mode)
+          : activeSession.resume(
+              boundary.instanceId,
+              commit.state!,
+              mode: mode,
+            );
+    } catch (error, stackTrace) {
+      triggerFatalAbort(error, stackTrace);
+      return (ok: false, stepDone: false, updatesHandle: null);
+    }
+
+    if (mode == BoundaryMode.updatable) {
+      committedUpdatableCount++;
+    } else if (downgradedAtCap) {
+      emitDiagnostic(
+        WebUIUpdatableCapDowngradedDiagnostic(
+          entryId: effectiveEntryId,
+          requestPath: resolvedPath,
+          boundary: boundary,
+          cap: _maxUpdatableBoundariesCap,
+        ),
+      );
+    }
+
+    _ActiveUpdatesHandle? handle;
+    if (mode == BoundaryMode.updatable && commit.updates != null) {
+      handle = _ActiveUpdatesHandle();
+      activeUpdateHandles.add(handle);
+      attachUpdatesSubscription(
+        activeSession,
+        boundary.instanceId,
+        commit.updates!,
+        handle,
+      );
+      if (hasFatalError || isAborted()) {
+        return (ok: false, stepDone: false, updatesHandle: null);
+      }
+    }
+
+    if (!await emitChunk(resumedStep.bytes)) {
+      if (handle != null) {
+        final cancelFuture = handle.cancel();
+        activeUpdateHandles.remove(handle);
+        if (cancelFuture != null) {
+          unawaited(cancelFuture);
+        }
+      }
+      return (ok: false, stepDone: false, updatesHandle: null);
+    }
+
+    return (ok: true, stepDone: resumedStep.done, updatesHandle: handle);
+  });
+
+  Future<WebUIStreamingStep?> advanceCursorLocked(
+    WebUIStreamSessionHandle activeSession,
+  ) => lock.synchronized(() async {
+    if (isAborted() || hasFatalError || activeSession.isClosed) {
+      return null;
+    }
+    await waitIfPaused();
+    if (isAborted() || hasFatalError || activeSession.isClosed) {
+      return null;
+    }
+
+    final WebUIStreamingStep nextStep;
+    try {
+      nextStep = activeSession.advance();
+    } catch (error, stackTrace) {
+      triggerFatalAbort(error, stackTrace);
+      return null;
+    }
+
+    if (!await emitChunk(nextStep.bytes)) {
+      return null;
+    }
+    return nextStep;
+  });
+
   Future<void> pump() async {
     try {
       if (renderer.isClosed) {
         throw StateError('WebUIRenderer is closed.');
       }
       await waitIfPaused();
-      if (isAborted()) {
+      if (isAborted() || hasFatalError) {
         return;
       }
 
       final activeSession = sessionOpener(renderOptions);
       session = activeSession;
 
-      final activeController = WebUIShelfStreamController._(
-        request: request,
-        session: activeSession,
-        entryId: effectiveEntryId,
-        requestPath: resolvedPath,
-        waitIfPaused: waitIfPaused,
-        emitChunk: emitChunk,
-        checkCancelled: isAborted,
-        cancelledFuture: cancelledCompleter.future,
-        emitDiagnostic: emitDiagnostic,
-        onFatalError: recordFatalError,
-      );
-      shelfController = activeController;
-
-      final firstStep = activeSession.start(initialState);
-      activeController._applyInitialStep(firstStep);
-      if (!await emitChunk(firstStep.bytes)) {
+      var step = activeSession.start(initialState);
+      if (!await emitChunk(step.bytes)) {
         return;
       }
 
-      await drive(activeController);
+      // Phase 1: Walk document shell cursor across discovered boundaries.
+      while (step.boundary != null) {
+        final boundary = step.boundary!;
+        await waitIfPaused();
+        if (isAborted() || hasFatalError) {
+          return;
+        }
 
-      if (!activeController.isDone && !isAborted() && !hasFatalError) {
-        recordFatalError(
-          StateError(
-            'streamSession drive callback completed before the WebUI streaming '
-            'session reached terminal completion (isDone == false).',
-          ),
-          StackTrace.current,
-        );
+        final watch = resolveTimeout == null ? null : (Stopwatch()..start());
+        BoundaryResolution resolution;
+        try {
+          final rawOutcome = onBoundary(boundary);
+          if (rawOutcome is BoundaryResolution) {
+            resolution = rawOutcome;
+          } else {
+            resolution = await _raceWithTimeoutAndAbort<BoundaryResolution>(
+              rawOutcome,
+              timeout: remainingBudget(watch),
+              abortFuture: abortCompleter.future,
+            );
+          }
+        } on _StreamAbortedSignal {
+          return;
+        } catch (error, stackTrace) {
+          final fallback = recoverPreCommitFailure(boundary, error, stackTrace);
+          if (fallback == null) {
+            return;
+          }
+          resolution = InlineBoundaryResolution(fallback);
+        }
+
+        if (isAborted() || hasFatalError) {
+          _ignoreResolutionFutures(resolution);
+          return;
+        }
+
+        final shouldDefer =
+            boundary.deferrable &&
+            switch (resolution) {
+              InlineBoundaryResolution() ||
+              InlineCurrentBoundaryResolution() => false,
+              DeferBoundaryResolution() ||
+              DeferCurrentBoundaryResolution() => true,
+              UpdatableBoundaryResolution(:final defer) => defer,
+              UpdatableCurrentBoundaryResolution(:final defer) => defer,
+            };
+
+        if (!shouldDefer) {
+          final commit = await settleResolutionPreCommit(
+            boundary,
+            resolution,
+            watch,
+          );
+          if (commit == null || isAborted() || hasFatalError) {
+            return;
+          }
+
+          final committed = await commitBoundaryLocked(
+            activeSession,
+            boundary,
+            commit,
+          );
+          if (!committed.ok) {
+            return;
+          }
+
+          final inlineHandle = committed.updatesHandle;
+          if (inlineHandle != null) {
+            await inlineHandle.done.future;
+            if (isAborted() || hasFatalError) {
+              return;
+            }
+          }
+
+          if (committed.stepDone) {
+            step = WebUIStreamingStep(bytes: Uint8List(0), done: true);
+            break;
+          }
+
+          final nextStep = await advanceCursorLocked(activeSession);
+          if (nextStep == null) {
+            return;
+          }
+          step = nextStep;
+        } else {
+          // Attach completion/error capture and remaining resolveTimeout budget
+          // immediately before calling session.advance().
+          unawaited(
+            settleResolutionPreCommit(boundary, resolution, watch).then((
+              commit,
+            ) {
+              if (commit == null || isAborted() || hasFatalError) {
+                return;
+              }
+              readyDeferred.add(_ReadyDeferredItem(boundary, commit));
+              notifyPhase2();
+            }),
+          );
+
+          final nextStep = await advanceCursorLocked(activeSession);
+          if (nextStep == null) {
+            return;
+          }
+          step = nextStep;
+        }
+      }
+
+      if (isAborted() || hasFatalError) {
         return;
       }
-      if (!hasFatalError && !isAborted()) {
+
+      // Zero-boundary or all-inline templates finish Phase 1 with done == true.
+      if (step.done) {
         isCompletedNormally = true;
+        return;
+      }
+
+      // Phase 2 (at_body_end): Commit deferred boundaries in completion order
+      // and multiplex concurrent `updates` streams until all work completes.
+      while (!isAborted() && !hasFatalError) {
+        while (readyDeferred.isNotEmpty && !isAborted() && !hasFatalError) {
+          final item = readyDeferred.removeFirst();
+          final committed = await commitBoundaryLocked(
+            activeSession,
+            item.boundary,
+            item.commit,
+          );
+          if (!committed.ok) {
+            return;
+          }
+        }
+
+        if (isAborted() || hasFatalError) {
+          return;
+        }
+
+        final waiter = await lock.synchronized(() async {
+          if (isAborted() || hasFatalError || activeSession.isClosed) {
+            return null;
+          }
+          if (readyDeferred.isNotEmpty) {
+            return Completer<void>()..complete();
+          }
+          if (activeSession.deferredCount > 0 ||
+              activeUpdateHandles.isNotEmpty) {
+            final nextSignal = Completer<void>();
+            phase2Signal = nextSignal;
+            return nextSignal;
+          }
+
+          await waitIfPaused();
+          if (isAborted() || hasFatalError || activeSession.isClosed) {
+            return null;
+          }
+          final WebUIStreamingStep terminalStep;
+          try {
+            terminalStep = activeSession.advance();
+          } catch (error, stackTrace) {
+            triggerFatalAbort(error, stackTrace);
+            return null;
+          }
+          if (!await emitChunk(terminalStep.bytes)) {
+            return null;
+          }
+          isCompletedNormally = true;
+          return null;
+        });
+
+        if (waiter == null) {
+          return;
+        }
+        await waiter.future;
       }
     } on _StreamAbortedSignal {
       // Unwound cleanly after client disconnect or write-stall timeout.
     } catch (error, stackTrace) {
-      recordFatalError(error, stackTrace);
+      triggerFatalAbort(error, stackTrace);
     } finally {
       pauseTimer?.cancel();
       pauseTimer = null;
-      shelfController?._deactivateAllSlots();
+      if (!abortCompleter.isCompleted) {
+        abortCompleter.complete();
+      }
+      final cancelFuture = cancelAllUpdateHandles();
+      if (cancelFuture != null) {
+        unawaited(cancelFuture);
+      }
       session?.close();
+      notifyPhase2();
       if (!isAborted() && !hasFatalError && !controller.isClosed) {
         await controller.close();
       } else if (!controller.isClosed) {
@@ -910,6 +1060,9 @@ Response buildStreamSessionResponse({
     },
     onPause: () {
       resumeCompleter ??= Completer<void>();
+      for (final handle in activeUpdateHandles) {
+        handle.pauseForController();
+      }
       pauseTimer ??= capturedZone.run(
         () => Timer(effectiveMaxPause, () {
           pauseTimer = null;
@@ -917,12 +1070,16 @@ Response buildStreamSessionResponse({
             return;
           }
           isWriteStallAborted = true;
-          shelfController?._deactivateAllSlots();
-          session?.close();
-          if (!cancelledCompleter.isCompleted) {
-            cancelledCompleter.complete();
+          if (!abortCompleter.isCompleted) {
+            abortCompleter.complete();
           }
+          final cancelFuture = cancelAllUpdateHandles();
+          if (cancelFuture != null) {
+            unawaited(cancelFuture);
+          }
+          session?.close();
           wakePausedWaiters();
+          notifyPhase2();
           emitTerminalDiagnosticOnce(
             WebUIWriteStallTimeoutDiagnostic(
               entryId: effectiveEntryId,
@@ -940,6 +1097,11 @@ Response buildStreamSessionResponse({
     onResume: () {
       pauseTimer?.cancel();
       pauseTimer = null;
+      if (!isAborted() && !hasFatalError) {
+        for (final handle in activeUpdateHandles) {
+          handle.resumeFromController();
+        }
+      }
       wakePausedWaiters();
     },
     onCancel: () {
@@ -959,13 +1121,15 @@ Response buildStreamSessionResponse({
       } else {
         isClientCancelled = true;
       }
-      shelfController?._deactivateAllSlots();
-      session?.close();
-      if (!cancelledCompleter.isCompleted) {
-        cancelledCompleter.complete();
+      if (!abortCompleter.isCompleted) {
+        abortCompleter.complete();
       }
+      final cancelFuture = cancelAllUpdateHandles();
+      session?.close();
       wakePausedWaiters();
+      notifyPhase2();
       completeStreamDone();
+      return cancelFuture;
     },
   );
 
@@ -977,6 +1141,27 @@ Response buildStreamSessionResponse({
       webuiStreamDoneContextKey: streamDoneCompleter.future,
     },
   );
+}
+
+void _ignoreResolutionFutures(BoundaryResolution resolution) {
+  switch (resolution) {
+    case InlineBoundaryResolution(:final state):
+      if (state is Future<RenderState>) {
+        state.ignore();
+      }
+    case InlineCurrentBoundaryResolution():
+      break;
+    case DeferBoundaryResolution(:final state):
+      state.ignore();
+    case DeferCurrentBoundaryResolution(:final ready):
+      ready?.ignore();
+    case UpdatableBoundaryResolution(:final initialState):
+      if (initialState is Future<RenderState>) {
+        initialState.ignore();
+      }
+    case UpdatableCurrentBoundaryResolution(:final ready):
+      ready?.ignore();
+  }
 }
 
 /// Validates and synchronizes an explicit [explicitNonce] against any active

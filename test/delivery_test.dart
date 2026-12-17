@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -17,9 +18,9 @@ void main() {
       delivery = WebUIDelivery(renderer);
     });
 
-    test('re-exports consumer value types and HTTP constants from webui_shelf.dart', () {
+    test('re-exports consumer value types, v3.6.0 SDK version, and BoundaryResolution subtypes from webui_shelf.dart', () {
       expect(delivery.renderer, same(renderer));
-      expect(webuiSdkVersion, isNotEmpty);
+      expect(webuiSdkVersion, equals('3.6.0'));
       expect(
         webuiDeliveryRequestHeaders,
         equals(const <String>[
@@ -35,6 +36,74 @@ void main() {
       expect(const NoBoundaryKey(), isA<BoundaryKey>());
       expect(const StringBoundaryKey('k'), isA<BoundaryKey>());
       expect(const NumberBoundaryKey(1), isA<BoundaryKey>());
+
+      const descriptor = BoundaryDescriptor(
+        instanceId: 7,
+        declarationId: 2,
+        owner: 'index.html',
+        name: 'slow-report',
+        key: NoBoundaryKey(),
+        deferrable: true,
+      );
+      expect(descriptor.deferrable, isTrue);
+
+      final deferredFuture = Future<RenderState>.value(
+        const RenderState.empty(),
+      );
+      final readyFuture = Future<void>.value();
+      const emptyUpdates = Stream<RenderState>.empty();
+
+      final variants = <BoundaryResolution>[
+        const BoundaryResolution.inline(RenderState.empty()),
+        const BoundaryResolution.inlineCurrent(),
+        BoundaryResolution.defer(deferredFuture),
+        BoundaryResolution.deferCurrent(readyFuture),
+        const BoundaryResolution.updatable(
+          RenderState.empty(),
+          updates: emptyUpdates,
+        ),
+        BoundaryResolution.updatableCurrent(
+          updates: emptyUpdates,
+          ready: readyFuture,
+        ),
+      ];
+
+      final labels = <String>[
+        for (final resolution in variants)
+          switch (resolution) {
+            InlineBoundaryResolution(:final state) =>
+              'inline:${state is RenderState}',
+            InlineCurrentBoundaryResolution() => 'inlineCurrent',
+            DeferBoundaryResolution(:final state) =>
+              'defer:${identical(state, deferredFuture)}',
+            DeferCurrentBoundaryResolution(:final ready) =>
+              'deferCurrent:${identical(ready, readyFuture)}',
+            UpdatableBoundaryResolution(
+              :final initialState,
+              :final updates,
+              :final defer,
+            ) =>
+              'updatable:${initialState is RenderState}:${identical(updates, emptyUpdates)}:$defer',
+            UpdatableCurrentBoundaryResolution(
+              :final updates,
+              :final ready,
+              :final defer,
+            ) =>
+              'updatableCurrent:${identical(updates, emptyUpdates)}:${identical(ready, readyFuture)}:$defer',
+          },
+      ];
+
+      expect(
+        labels,
+        equals(const <String>[
+          'inline:true',
+          'inlineCurrent',
+          'defer:true',
+          'deferCurrent:true',
+          'updatable:true:true:true',
+          'updatableCurrent:true:true:true',
+        ]),
+      );
     });
 
     test('validates constructor parameters synchronously', () {
