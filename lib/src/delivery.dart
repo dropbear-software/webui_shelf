@@ -441,7 +441,7 @@ final class WebUIDelivery {
   /// occurrence via [onBoundary] and [BoundaryResolution].
   ///
   /// Supports inline cursor commits ([BoundaryResolution.inline],
-  /// [BoundaryResolution.inlineCurrent]), out-of-order entry-document DPU
+  /// [BoundaryResolution.inlineCurrent]), out-of-order Light-DOM DPU
   /// `<template for="wb{id}">` deferral ([BoundaryResolution.defer],
   /// [BoundaryResolution.deferCurrent]), and live `Stream<RenderState>` updates
   /// ([BoundaryResolution.updatable], [BoundaryResolution.updatableCurrent]).

@@ -4,7 +4,7 @@ description: >-
   Use when wiring package:shelf routes, shelf_router parameters, client-router
   partial JSON navigation, progressive streamHtml routes, 404/422 error
   responses, on-demand component templates, Content-Security-Policy (CSP3)
-  nonces, or static asset serving with package:webui_shelf on WebUI v3.6.0.
+  nonces, or static asset serving with package:webui_shelf on WebUI v3.6.2.
 ---
 
 # Shelf Routing, Partial JSON Navigation, CSP3 Nonces, and Static Assets
@@ -40,21 +40,21 @@ description: >-
 ## CSP3 Nonce Middleware (`webuiCspMiddleware`)
 
 - Add `webuiCspMiddleware()` in the outer Shelf `Pipeline` before `router.call`.
-- `WebUIDelivery` automatically reads `webuiCspNonceOf(request)` and passes it to `libwebui_ffi` (stamping `<meta name="webui-nonce">`, `#webui-data`, compiler-emitted `<style>` tags, and hoisted `v3.6.0` `<link rel="preload">` tags).
+- `WebUIDelivery` automatically reads `webuiCspNonceOf(request)` and passes it to `libwebui_ffi` (stamping `<meta name="webui-nonce">`, `#webui-data`, compiler-emitted `<style>` tags, and hoisted `<link rel="preload">` tags).
 - Expose `'cspNonce': webuiCspNonceOf(request) ?? ''` in `htmlShellState` so authored `<script type="module" ... nonce="{{cspNonce}}">` tags in `index.html` receive the identical nonce. Never pass a conflicting explicit `nonce:` argument to `WebUIDelivery` when middleware is active (throws `ArgumentError`).
 - **Same-origin `esbuild --splitting` chunks:** Under `--splitting`, `@microsoft/webui-framework`'s dynamic `import('./streaming-dpu-fallback.js')` (for non-Chromium DPU fallback) and `import('@microsoft/webui-framework/static-hosts.js')` emit same-origin ES module chunks in `dist/public/` covered by `script-src 'self' 'nonce-<N>'` without weakening CSP3 directives.
 - **Lazy CSPRNG optimization:** With default `htmlOnly: true`, JSON partials, `/_webui/templates`, and static assets perform `0` `Random.secure()` reads and emit no redundant CSP header.
 - **CSP3 style split:** `webuiCspMiddleware` emits `style-src-elem 'self' 'nonce-<N>'` (gating `<style>` tags and `<link>` stylesheets without `'unsafe-inline'`) alongside `style-src-attr 'unsafe-inline'` (required because `<webui-route>` toggles inactive routes with `style="display: none"`).
 - **CSS strategy & Trusted Types options (`WebUICspConfig`):**
-  - `--css module` builds: set `allowCssModuleDataUris: true` (adds `data:` strictly to `style-src-elem`).
+  - `--css module` builds or `*.module.css` per-component overrides: set `allowCssModuleDataUris: true` (adds `data:` strictly to `style-src-elem`).
   - External CDN `assetBase`: extend `scriptSrc: ["'self'", 'https://cdn.example.com']` and `styleSrcElem: ["'self'", 'https://cdn.example.com']`.
   - Trusted Types: set `trustedTypes: true` (`trusted-types webui`; add `'default'` to `extraTrustedTypesPolicies` only when rendering FAST `<f-template>` strings).
 
 ## Hardened Static Serving (`createWebUIStaticHandler`)
 
 - Import `package:webui_shelf/io.dart` and pass `dist/public` (never the package root containing `pubspec.yaml`, which throws `ArgumentError`).
-- Automatically blocks `protocol.bin`, `sdk.json`, `projection.json`, `webui-projection.json`, native libraries (`*.so`, `*.so.*`, `*.a`, `*.dylib`, `*.dll`, `*.lib`, `*.pdb`), bundler lazy sidecars (`lazy.webui.js` and `v3.6.0` owner-split `lazy.*.webui.js`, while allowing `<lazy-*>` component bundles like `lazy-card.webui.js`), `--emit-js-ssr` server modules (`*.ssr.mjs`), TypeScript declarations (`*.d.ts`, `*.d.mts`, `*.d.cts`), disabled `*.map`, dotfiles (unless `allowWellKnown: true`), inner symlinks, percent-encoded path tricks, and Windows NTFS 8.3 aliases with `404 Not Found`.
-- Automatically sets `Cache-Control: public, max-age=31536000, immutable` on `_webui/packs/<owner>.<16-lower-hex>.json` (including `v3.6.0` deduplicated `_webui/packs/shared.<16-lower-hex>.json` packs), `components/<stem>.<16-lower-hex>.webui.js`, and `<name>.<8-lower-hex>.webui.css`, and `Cache-Control: no-cache` (with `ETag` / `304`) on mutable assets.
+- Automatically blocks `protocol.bin`, `sdk.json`, `projection.json`, `webui-projection.json`, native libraries (`*.so`, `*.so.*`, `*.a`, `*.dylib`, `*.dll`, `*.lib`, `*.pdb`), bundler lazy sidecars (`lazy.webui.js` and owner-split `lazy.*.webui.js`, while allowing `<lazy-*>` component bundles like `lazy-card.webui.js`), `--emit-js-ssr` server modules (`*.ssr.mjs`), TypeScript declarations (`*.d.ts`, `*.d.mts`, `*.d.cts`), disabled `*.map`, dotfiles (unless `allowWellKnown: true`), inner symlinks, percent-encoded path tricks, and Windows NTFS 8.3 aliases with `404 Not Found`.
+- Automatically sets `Cache-Control: public, max-age=31536000, immutable` on `_webui/packs/<owner>.<16-lower-hex>.json` (including deduplicated `_webui/packs/shared.<16-lower-hex>.json` packs), `components/<stem>.<16-lower-hex>.webui.js`, and `<name>.<8-lower-hex>.webui.css`, and `Cache-Control: no-cache` (with `ETag` / `304`) on mutable assets.
 
 ## Complete `shelf_router` + CSP3 + Static Wiring Example
 

@@ -1,7 +1,7 @@
 ## 0.1.0
 
 - Initial release of `package:webui_shelf` for Dart `^3.14.0` aligned with
-  Microsoft WebUI `v3.6.0` (`package:microsoft_webui`).
+  Microsoft WebUI `v3.6.2` (`package:microsoft_webui`).
 - Added `WebUIDelivery` for per-route buffered HTML SSR, RFC 9110 `Accept`
   client-router partial JSON negotiation (`render`, `renderRoute`,
   `renderHtml`), `basePath` mount-prefix stripping, and `HEAD` / `Vary`

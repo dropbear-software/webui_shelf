@@ -208,7 +208,7 @@ void main() {
       expect(html, contains('<!-- [99,4,0,{}] -->'));
     });
 
-    test('defers entry-document boundaries out of order (defer & deferCurrent with ready) and flushes shell immediately over shelf_io', () async {
+    test('defers Light-DOM boundaries out of order (defer & deferCurrent with ready) and flushes shell immediately over shelf_io', () async {
       final renderer = FakeWebUIRenderer(
         boundaries: const <BoundaryDescriptor>[
           BoundaryDescriptor(
@@ -337,13 +337,13 @@ void main() {
       expect(renderer.activeOpenSessions, equals(0));
     });
 
-    test('automatically downgrades defer, deferCurrent, updatable, and updatableCurrent to inline when boundary.deferrable is false', () async {
+    test('automatically downgrades defer, deferCurrent, updatable, and updatableCurrent to inline when boundary.deferrable is false (Shadow DOM)', () async {
       final renderer = FakeWebUIRenderer(
         boundaries: const <BoundaryDescriptor>[
           BoundaryDescriptor(
             instanceId: 1,
             declarationId: 0,
-            owner: 'stream-page',
+            owner: 'shadow-status',
             name: 'comp-defer',
             key: NoBoundaryKey(),
             deferrable: false,
@@ -351,7 +351,7 @@ void main() {
           BoundaryDescriptor(
             instanceId: 2,
             declarationId: 1,
-            owner: 'stream-page',
+            owner: 'shadow-status',
             name: 'comp-defer-current',
             key: NoBoundaryKey(),
             deferrable: false,
@@ -359,7 +359,7 @@ void main() {
           BoundaryDescriptor(
             instanceId: 3,
             declarationId: 2,
-            owner: 'stream-page',
+            owner: 'shadow-status',
             name: 'comp-updatable',
             key: NoBoundaryKey(),
             deferrable: false,
@@ -367,7 +367,7 @@ void main() {
           BoundaryDescriptor(
             instanceId: 4,
             declarationId: 3,
-            owner: 'stream-page',
+            owner: 'shadow-status',
             name: 'comp-updatable-current',
             key: NoBoundaryKey(),
             deferrable: false,

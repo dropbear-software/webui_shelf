@@ -18,9 +18,9 @@ void main() {
       delivery = WebUIDelivery(renderer);
     });
 
-    test('re-exports consumer value types, v3.6.0 SDK version, and BoundaryResolution subtypes from webui_shelf.dart', () {
+    test('re-exports consumer value types, v3.6.2 SDK version, and BoundaryResolution subtypes from webui_shelf.dart', () {
       expect(delivery.renderer, same(renderer));
-      expect(webuiSdkVersion, equals('3.6.0'));
+      expect(webuiSdkVersion, equals('3.6.2'));
       expect(
         webuiDeliveryRequestHeaders,
         equals(const <String>[

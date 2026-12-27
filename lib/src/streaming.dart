@@ -57,24 +57,29 @@ sealed class BoundaryResolution {
   const factory BoundaryResolution.inlineCurrent() =
       InlineCurrentBoundaryResolution;
 
-  /// Defers an entry-document boundary (`boundary.deferrable == true`) out of
-  /// order via `session.advance()`, flushing `<fallback>` (or `<?marker>`) and
-  /// the remaining document shell immediately, then commits [state] as a
-  /// `<template for="wb{id}">` patch at `body_end` in completion order.
+  /// Defers a Document TreeScope (Light DOM) boundary
+  /// (`boundary.deferrable == true` — entry documents, Light-DOM components,
+  /// and routed `<outlet />` descendants) out of order via `session.advance()`,
+  /// flushing `<fallback>` (or `<?marker>`) and the remaining document shell
+  /// immediately, then commits [state] as a `<template for="wb{id}">` patch at
+  /// `body_end` in completion order.
   ///
   /// Requires a [Future] of [RenderState] so accidental `defer(await load())`
   /// calls fail at compile time; use [BoundaryResolution.inline] for
   /// synchronous data. Automatically falls back to inline resolution at the
-  /// cursor when `boundary.deferrable` is `false`.
+  /// cursor for ShadowRoot-enclosed boundaries
+  /// (`boundary.deferrable == false`).
   const factory BoundaryResolution.defer(Future<RenderState> state) =
       DeferBoundaryResolution;
 
-  /// Defers an entry-document boundary (`boundary.deferrable == true`) out of
-  /// order and commits against retained session state (`resumeCurrent`) at
-  /// `body_end` once optional [ready] completes.
+  /// Defers a Document TreeScope (Light DOM) boundary
+  /// (`boundary.deferrable == true` — entry documents, Light-DOM components,
+  /// and routed `<outlet />` descendants) out of order and commits against
+  /// retained session state (`resumeCurrent`) at `body_end` once optional
+  /// [ready] completes.
   ///
-  /// Automatically falls back to awaiting [ready] inline at the cursor when
-  /// `boundary.deferrable` is `false`.
+  /// Automatically falls back to awaiting [ready] inline at the cursor for
+  /// ShadowRoot-enclosed boundaries (`boundary.deferrable == false`).
   const factory BoundaryResolution.deferCurrent([Future<void>? ready]) =
       DeferCurrentBoundaryResolution;
 
@@ -123,8 +128,8 @@ final class InlineCurrentBoundaryResolution extends BoundaryResolution {
   const InlineCurrentBoundaryResolution();
 }
 
-/// Defers an entry-document `<boundary>` out of order and commits [state] as a
-/// `<template for="wb{id}">` patch at `body_end`.
+/// Defers a Document TreeScope (Light DOM) `<boundary>` out of order and
+/// commits [state] as a `<template for="wb{id}">` patch at `body_end`.
 final class DeferBoundaryResolution extends BoundaryResolution {
   /// Creates a [DeferBoundaryResolution] wrapping an eager [state] future.
   const DeferBoundaryResolution(this.state);
@@ -133,8 +138,9 @@ final class DeferBoundaryResolution extends BoundaryResolution {
   final Future<RenderState> state;
 }
 
-/// Defers an entry-document `<boundary>` out of order and commits against
-/// retained session state (`resumeCurrent`) at `body_end` after [ready].
+/// Defers a Document TreeScope (Light DOM) `<boundary>` out of order and
+/// commits against retained session state (`resumeCurrent`) at `body_end` after
+/// [ready].
 final class DeferCurrentBoundaryResolution extends BoundaryResolution {
   /// Creates a [DeferCurrentBoundaryResolution] with an optional [ready] gate.
   const DeferCurrentBoundaryResolution([this.ready]);

@@ -1,0 +1,31 @@
+:host {
+  display: block;
+  margin-block: 0.75rem;
+  --_border: var(--border, light-dark(#d5dbea, #2a3752));
+  --_surface: var(--surface, light-dark(#ffffff, #151e30));
+  --_accent: var(--accent, light-dark(#244bc5, #7ba4ff));
+}
+
+.shadow-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.85rem 1.15rem;
+  border: 1px solid var(--_border);
+  border-radius: 0.6rem;
+  background: var(--_surface);
+}
+
+.badge {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--_accent);
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--_accent);
+}
+
+.status {
+  font-weight: 600;
+}

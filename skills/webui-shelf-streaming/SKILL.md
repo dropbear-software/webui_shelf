@@ -1,47 +1,48 @@
 ---
 name: webui-shelf-streaming
 description: >-
-  Use when implementing progressive <boundary> HTML streaming, out-of-order
-  Declarative Partial Updates (<fallback> and <template for="wb...">), live
-  Stream<RenderState> updates, stream concurrency limiting, or streaming
-  diagnostics with package:webui_shelf (delivery.streamHtml, BoundaryResolution,
-  WebUIStreamLimiter, and @microsoft/webui-framework/streaming-runtime.js).
+  Use when implementing progressive <boundary> HTML streaming, Light-DOM and
+  routed <outlet /> out-of-order Declarative Partial Updates (<fallback> and
+  <template for="wb...">), live Stream<RenderState> updates, stream concurrency
+  limiting, or streaming diagnostics with package:webui_shelf
+  (delivery.streamHtml, BoundaryResolution, WebUIStreamLimiter, and
+  @microsoft/webui-framework/streaming-runtime.js) on WebUI v3.6.2.
 ---
 
 # Progressive `<boundary>` HTML Streaming with `package:webui_shelf`
 
 ## Unified `delivery.streamHtml` & `BoundaryResolution`
 
-`WebUIDelivery.streamHtml` drives all WebUI `v3.6.0` progressive streaming modes from one declarative `onBoundary` callback (`FutureOr<BoundaryResolution> Function(BoundaryDescriptor boundary)`):
+`WebUIDelivery.streamHtml` drives all WebUI `v3.6.2` progressive streaming modes from one declarative `onBoundary` callback (`FutureOr<BoundaryResolution> Function(BoundaryDescriptor boundary)`):
 
 | Variant | Commit Method & Mode | When to Use |
 | --- | --- | --- |
-| `BoundaryResolution.inline(state)` | `session.resume` (`finalMode`) at HTML cursor | Fast/cached data or component-scoped boundaries with zero `<template for>` or placeholder overhead |
+| `BoundaryResolution.inline(state)` | `session.resume` (`finalMode`) at HTML cursor | Fast/cached data or Shadow-DOM boundaries with zero `<template for>` or placeholder overhead |
 | `BoundaryResolution.inlineCurrent()` | `session.resumeCurrent` (`finalMode`) at HTML cursor | Inline boundary whose bindings are already present in `initialState` or an earlier `resume` (zero JSON re-serialization) |
-| `BoundaryResolution.defer(futureState)` | `session.advance()` placeholder -> `session.resume` (`finalMode`) `<template for="wb{id}">` at `body_end` | Slow async backend queries on entry-document boundaries (`boundary.deferrable == true`), resolved in completion order; requires a `Future<RenderState>` |
-| `BoundaryResolution.deferCurrent([ready])` | `session.advance()` placeholder -> `session.resumeCurrent` (`finalMode`) at `body_end` after optional `ready` | Deferred entry-document boundary rendering against retained session state once a prerequisite `ready` future completes |
-| `BoundaryResolution.updatable(initialState, updates: ..., defer: true)` | `session.resume` (`updatable`, cap `128`) + demand-paced `session.update` patches | Live reactive feeds (`Stream<RenderState>`). Defaults to `defer: true` so the full shell flushes immediately and sibling feeds multiplex concurrently at `body_end` |
+| `BoundaryResolution.defer(futureState)` | `session.advance()` placeholder -> `session.resume` (`finalMode`) `<template for="wb{id}">` at `body_end` | Slow async backend queries on Light-DOM boundaries (`boundary.deferrable == true` — entry documents, Light-DOM components, and routed `<outlet />` descendants), resolved in completion order; requires a `Future<RenderState>` |
+| `BoundaryResolution.deferCurrent([ready])` | `session.advance()` placeholder -> `session.resumeCurrent` (`finalMode`) at `body_end` after optional `ready` | Deferred Light-DOM boundary rendering against retained session state once a prerequisite `ready` future completes |
+| `BoundaryResolution.updatable(initialState, updates: ..., defer: true)` | `session.resume` (`updatable`, cap `128`) + demand-paced `session.update` patches | Live reactive feeds (`Stream<RenderState>`). Defaults to `defer: true` so the full shell flushes immediately and sibling feeds multiplex concurrently at `body_end` (pass `defer: false` for explicit inline cursor draining) |
 | `BoundaryResolution.updatableCurrent(updates: ..., ready: ..., defer: true)` | `session.resumeCurrent` (`updatable`, cap `128`) + demand-paced `session.update` patches | Same as `updatable`, committing initial HTML against retained session state |
 
 - All six concrete `final class` subtypes (`InlineBoundaryResolution`, `InlineCurrentBoundaryResolution`, `DeferBoundaryResolution`, `DeferCurrentBoundaryResolution`, `UpdatableBoundaryResolution`, `UpdatableCurrentBoundaryResolution`) are exported from `package:webui_shelf/webui_shelf.dart` so application tests can inspect `WebUIBoundaryHandler` functions directly without opening an HTTP server.
 - **Preflight & transport guarantees:** `delivery.streamHtml` allocates zero native resources before `onListen`, sets `shelf.io.buffer_output: false`, `X-Accel-Buffering: no`, `Cache-Control: no-store`, and `Vary: Accept`, short-circuits `HEAD` (`200 OK` without `Content-Length` or FFI work), and short-circuits accidental client-router partial probes (`Accept: application/json`) to an empty `200 OK` `text/html; charset=utf-8` response (`Content-Length: 0`, `Cache-Control: no-store`, `Vary: Accept`).
-- **Automatic `!boundary.deferrable` downgrade:** `<boundary>` occurrences inside component templates or ShadowRoots have `boundary.deferrable == false`. Returning `defer`, `deferCurrent`, or `updatable` (`defer: true`) for a non-deferrable boundary automatically downgrades to inline resolution at the HTML cursor instead of throwing `boundary-not-deferrable`.
+- **Automatic `!boundary.deferrable` downgrade:** `<boundary>` occurrences directly or transitively inside ShadowRoots have `boundary.deferrable == false`. Returning `defer`, `deferCurrent`, or `updatable` (`defer: true`) for a ShadowRoot boundary automatically downgrades to inline resolution at the HTML cursor instead of throwing `boundary-not-deferrable`.
 
-## Four Mandatory WebUI `v3.6.0` Streaming Invariants
+## Four Mandatory WebUI `v3.6.2` Streaming Invariants
 
-1. **Match `<boundary>` placement to `boundary.deferrable`:**
-   - **Out-of-order DPU deferral (`<fallback>` and `defer`)** is valid only in an entry-document HTML parent outside ShadowRoots and enclosing component spans (entry `<body>` or entry `<if>`). Authoring `<fallback>` or `defer` inside a component template or ShadowRoot fails `webui build` with `boundary-not-deferrable`.
-   - **Component-scoped `<boundary>` routes** (without `<fallback>` or `defer`) must be top-level boundary-spanning `<route>` hosts (such as `<route path="/stream" component="stream-page" exact />` declared as a sibling of `<route path="/" component="app-shell">`, never nested inside a boundary-free `<outlet />` parent shell).
-   - Never place `<boundary>` inside a `<for>` body (`boundary-in-repeat`); wrap the entire `<for>` inside one `<boundary>` instead. Add `key="{{slotKey}}"` when a boundary-bearing component appears at multiple static callsites.
+1. **Match `<boundary>` placement to `boundary.deferrable` (Light DOM vs. Shadow DOM):**
+   - **Out-of-order DPU deferral (`<fallback>` and `defer`)** is supported across all Document TreeScope (Light DOM) HTML parents outside ShadowRoots — entry `<body>` / `<if>`, Light-DOM `<template>` component templates, and child routes mounted inside a Light-DOM `<outlet />` layout shell (`<route path="/" component="app-shell">`). Enclosing Light-DOM layout shells hydrate immediately on Chunk 1 while inner deferred boundaries resolve out of order before `</body>` (pass `spans: streamingSpans` to `startStreaming` whenever `<boundary>` lives inside a component or `<outlet />` child route).
+   - **ShadowRoot-enclosed `<boundary>` slots** (`boundary.deferrable == false`) reject `<fallback>` and `defer` at compile time (`boundary-not-deferrable`), and remain valid for in-order inline streaming (Shadow DOM components *inside* a Light-DOM deferrable `<boundary>` are fully supported).
+   - Never place `<boundary>` inside a `<for>` body (`boundary-in-repeat`); wrap the entire `<for>` inside one `<boundary>` instead. Add `key="{{slotKey}}"` when a boundary-bearing component is reached from multiple static callsites in one entry traversal.
 2. **Use disjoint top-level retained-state keys across out-of-order boundaries:**
-   - `session.start(initialState)` freezes initial retained state, and every `session.resume(id, state)` overlays its supplied top-level keys onto retained state (preserving omitted top-level keys), while `session.update(id, patch)` renders independently without mutating retained state.
-   - Give concurrent deferred boundaries and `*Current` boundaries disjoint top-level keys (`fastCache`, `slowReport`, `shellSummary`) rather than sharing generic keys. For live `session.update` patches on entry-document boundaries, bind reactive `@observable` properties on a hydrated `WebUIElement` inside the boundary.
-3. **Separate `WebUIRouter` and progressive HTML streaming browser entries:**
-   - `WebUIRouter` bootstraps its active route tree from buffered `#webui-data.chain` (`delivery.render`), which `delivery.streamHtml` does not emit. Never load `WebUIRouter` onto streamed HTML pages or `startStreaming` onto buffered SPA pages.
-   - Gate `<script>` tags in `web/index.html` (for example with `<if condition="streaming">` / `<if condition="!streaming">`): buffered SPA pages load `web/index.ts` (`startRuntime` + `WebUIRouter` with prefix-matched `excludePaths: ['/stream']` so links *to* streaming URLs perform direct document navigations without an extra partial probe), while streamed pages load `<head>` `web/streaming.ts` + end-of-`<body>` `web/islands.ts` (`startRuntime` + interactive islands without `WebUIRouter`, so outbound links back to `/` perform clean full-document navigations).
-   - When multiple Shelf URLs (such as `/stream` and `/stream/live`) render the same compiled `<route path="/stream" component="stream-page" exact />`, pass `requestPath: '/stream'` to `delivery.streamHtml`.
+   - In WebUI `v3.6.2`, `libwebui_ffi` scopes streaming continuation state projection strictly to the matched `<route>` chain (up to `4,096` frozen top-level keys per matched route). `session.start(initialState)` freezes initial retained state, and every `session.resume(id, state)` overlays its supplied top-level keys onto retained state (preserving omitted top-level keys), while `session.update(id, patch)` renders independently without mutating retained state.
+   - Give concurrent deferred boundaries and `*Current` boundaries disjoint top-level keys (`fastCache`, `slowReport`, `shellSummary`) rather than sharing generic keys.
+3. **Coordinate `WebUIRouter` (`excludePaths`) and `<head>` `startStreaming`:**
+   - Gate `<script type="module" async src="/streaming.js" nonce="{{cspNonce}}">` in `<head>` behind `<if condition="streaming">` so buffered SPA pages download `0 B` of streaming coordinator JS.
+   - In WebUI `v3.6.2`, `WebUIRouter` (`web/index.ts`) works seamlessly on routed Light-DOM streamed pages: it lazily adopts `window.__webui.chain` from the first streaming checkpoint, falls back to a clean full-document navigation if a link is clicked while `webui:streaming:terminal` is still pending (cancelling the open HTTP stream), and performs normal partial JSON soft navigation back to buffered routes (`/`, `/users/42`) once streaming finishes while keeping `<app-shell>` mounted.
+   - Always list your streaming route prefixes in `excludePaths: ['/stream']` on `router.start(...)` so links *into* streaming URLs perform direct browser document navigations without an extra partial JSON probe.
 4. **Configure `startStreaming(options?)` in `<head>` with `<script type="module" async>`:**
-   - Author `web/streaming.ts` using `@microsoft/webui-framework/streaming-runtime.js`, bundle it with `esbuild --splitting` alongside `web/islands.ts` and `web/index.ts`, and load it in `<head>` with `async` on streamed pages:
+   - Author `web/streaming.ts` using `@microsoft/webui-framework/streaming-runtime.js`, bundle it with `esbuild --splitting` alongside `web/index.ts`, and load it in `<head>` with `async` on streamed pages:
      ```html
      <if condition="streaming">
        <script type="module" async src="/streaming.js" nonce="{{cspNonce}}"></script>
@@ -55,8 +56,8 @@ description: >-
      import { streamingStyles } from '@microsoft/webui-framework/streaming/styles.js';
 
      startStreaming({
-       spans: streamingSpans, // Required when <boundary> lives inside component templates
-       styles: streamingStyles, // Required for --css style builds
+       spans: streamingSpans, // Required when <boundary> lives inside component templates or <outlet /> routes
+       styles: streamingStyles, // Required for --css style builds / *.style.css overrides
        staticHosts: streamingStaticHosts(() =>
          Promise.all([
            import('@microsoft/webui-framework/styles/style.js'),
@@ -77,7 +78,7 @@ description: >-
 - **Pre-commit fallback vs. post-commit fail-closed truncation:** One per-boundary `resolveTimeout` budget spans `onBoundary(boundary)` through initial `state` / `ready` resolution. Pre-commit throws or timeouts invoke `onBoundaryFallback(boundary, error, stackTrace)` (3 arguments), committing fallback state in `BoundaryMode.finalMode`, skipping `updates`, and emitting `WebUIBoundaryFallbackDiagnostic`. Unhandled pre-commit errors, post-commit `updates` errors, or native `session.*` errors fail closed without emitting WebUI's `[seq, 4, 0, {}]` terminal record and report `WebUIFatalTruncationDiagnostic`.
 - **128-updatable cap & cold `updates` streams:** Pass cold single-subscription `Stream<RenderState>` generators (`async*`) to `BoundaryResolution.updatable` / `updatableCurrent`. The 128-updatable-boundary protocol cap is counted at commit time; the 129th updatable commit auto-downgrades to `BoundaryMode.finalMode`, emits `WebUIUpdatableCapDowngradedDiagnostic`, and leaves its cold `updates` stream unsubscribed.
 
-## Example: Hybrid Out-of-Order DPU + Concurrent Updatable Streaming
+## Example: Routed Light-DOM Out-of-Order DPU + Concurrent Updatable Streaming
 
 ```dart
 import 'dart:async';
@@ -135,8 +136,8 @@ void registerStreamingRoutes({
           initialState: RenderState.fromMap(<String, Object?>{
             'cspNonce': webuiCspNonceOf(request) ?? '',
             'streaming': true,
-            'deferStream': true,
             'title': 'Live Operations',
+            'pageTitle': 'Routed Out-of-Order DPU Stream',
             'shellSummary': 'Edge POPs Healthy',
           }),
           resolveTimeout: const Duration(seconds: 3),

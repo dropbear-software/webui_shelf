@@ -1,45 +1,45 @@
 # `package:webui_shelf` Runnable Example
 
-This directory contains a standalone Microsoft WebUI `v3.6.0` frontend
+This directory contains a standalone Microsoft WebUI `v3.6.2` frontend
 (`example/web/`, resolved from the public npm registry) and a `package:shelf` +
 `shelf_router` server (`example/main.dart`) rendering compiled `protocol.bin`
 templates over `libwebui_ffi`:
 
-- **Nested `<route>` + `<outlet />` layout (`web/app-shell/`), component-scoped
-  streaming (`web/stream-page/`), and entry-document out-of-order DPU streaming
-  (`web/index.html`):** Light DOM shell (`app-shell.html` + `app-shell.css`)
+- **Unified `<route>` + `<outlet />` layout (`web/app-shell/`) across buffered
+  and streaming routes:** Light DOM shell (`app-shell.html` + `app-shell.css`)
   wrapping buffered/partial child pages (`home-page`, `user-page`,
-  `route-error`) with CSS view transitions honoring `prefers-reduced-motion`,
-  paired with `<route path="/stream" component="stream-page" exact />`
-  (in-order component-scoped streaming on `/stream` and `/stream/live`) and an
-  entry-document `<if condition="deferStream">` view (`/stream/defer`) with five
-  `<boundary>` slots and `<fallback>` skeletons.
-- **Scriptless vs. authored components:** `app-shell`, `home-page`, `user-page`,
-  `route-error`, `stream-page`, and `metric-card` are scriptless (`.html` +
-  `.css`); `app-counter` (`@observable count` + `@click`) and `telemetry-feed`
+  `route-error`), in-order & inline-updatable streaming (`stream-page` on
+  `/stream` and `/stream/live`), and routed Light-DOM out-of-order DPU streaming
+  (`defer-stream-page` on `/stream/defer`) with CSS view transitions honoring
+  `prefers-reduced-motion`.
+- **Scriptless vs. authored components & Shadow-DOM boundary fallback:**
+  `app-shell`, `home-page`, `user-page`, `route-error`, `stream-page`,
+  `defer-stream-page`, `metric-card`, and `shadow-status` (an open Shadow-DOM
+  widget containing a non-deferrable `<boundary name="shadow-audit">` that
+  `webui_shelf` auto-downgrades inline) are scriptless (`.html` + `.css`);
+  `app-counter` (`@observable count` + `@click`) and `telemetry-feed`
   (`@observable reading` for live streamed `session.update` pushes) define
   `WebUIElement` `.ts` modules.
-- **Opt-in `v3.6.0` browser runtime & coordinator (`web/index.ts`,
-  `web/streaming.ts`, & `web/islands.ts`):** Bundled with `esbuild --splitting`
-  into `example/dist/public/` and gated via `<if condition="streaming">` in
-  `web/index.html`: buffered SPA routes (`/`, `/users/:id`) load only
+- **Opt-in `v3.6.2` browser runtime & coordinator (`web/index.ts` &
+  `web/streaming.ts`):** Bundled with `esbuild --splitting` into
+  `example/dist/public/`: `<head>` conditionally loads
+  `<script type="module" async src="/streaming.js">` on streamed pages
+  (`startStreaming` with `streamingSpans`, `streamingStyles`, and
+  `streamingStaticHosts`), while `<body>` loads
   `<script type="module" src="/index.js">` (`startRuntime` + `WebUIRouter` with
-  `excludePaths: ['/stream']`), while streamed routes (`/stream`, `/stream/live`,
-  `/stream/defer`) load `<script type="module" async src="/streaming.js">` in
-  `<head>` (`startStreaming`, installing `inlineStyles()` before `staticHosts()`
-  inside `streamingStaticHosts(...)`) and `<script type="module" src="/islands.js">`
-  after `<body>` (`startRuntime` + interactive islands without `WebUIRouter`) —
-  sharing one `@microsoft/webui-framework` module graph while server-only
-  `example/dist/protocol.bin` stays outside `example/dist/public/`.
+  `excludePaths: ['/stream']`, adopting streamed `window.__webui.chain` so
+  outbound links back to `/` or `/users/42` soft-navigate once streaming
+  settles) — sharing one `@microsoft/webui-framework` module graph while
+  server-only `example/dist/protocol.bin` stays outside `example/dist/public/`.
 
-## 1. Stage the Native WebUI SDK (`.webui/sdk` `3.6.0`)
+## 1. Stage the Native WebUI SDK (`.webui/sdk` `3.6.2`)
 
 From the repository root:
 
-- **Using the `v3.6.0` release SDK archive:**
+- **Using the `v3.6.2` release SDK archive:**
   ```sh
   rm -rf .webui/sdk && mkdir -p .webui/sdk
-  tar -xzmf webui-sdk-3.6.0-<os>-<arch>.tar.gz -C .webui/sdk
+  tar -xzmf webui-sdk-3.6.2-<os>-<arch>.tar.gz -C .webui/sdk
   ```
 - **Or from a locally built `../webui` checkout (`cargo build --release -p microsoft-webui-cli -p microsoft-webui-ffi`):**
   ```sh
@@ -54,8 +54,8 @@ dart pub get
 
 ## 2. Install Frontend Packages & Build `example/dist/`
 
-Install `@microsoft/webui@3.6.0`, `@microsoft/webui-framework@3.6.0`,
-`@microsoft/webui-delivery@3.6.0`, `esbuild`, and `typescript` in
+Install `@microsoft/webui@3.6.2`, `@microsoft/webui-framework@3.6.2`,
+`@microsoft/webui-delivery@3.6.2`, `esbuild`, and `typescript` in
 `example/web/`, then run `tool/build_example.dart` (`webui build`,
 `tsc --noEmit`, and `esbuild --splitting`):
 
@@ -77,15 +77,17 @@ Open `http://127.0.0.1:8080/` in a browser:
 - **User 42 (`/users/42`) & Missing User (`/users/999`):** Soft client-router
   partial navigation (`Accept: application/json` + `X-WebUI-Inventory`) keeping
   `<app-shell>` mounted.
-- **Stream (`/stream`):** Component-scoped in-order streaming via
+- **Stream (`/stream`):** Routed Light-DOM in-order streaming via
   `BoundaryResolution.inline`.
-- **Live Session (`/stream/live`):** Component-scoped live updates via
-  `BoundaryResolution.updatable` (`"Connecting..."` → `"Live Tick 1..."` →
-  `"Live Tick 2..."` → `"Live Online..."`).
-- **Out-of-Order (`/stream/defer`):** Flushes entry-document `<fallback>`
-  skeletons immediately, resolves `fast-cache` (`BoundaryResolution.inline`) and
-  `shell-summary` (`BoundaryResolution.inlineCurrent`) at the cursor, patches
-  `live-cpu` and `live-mem` (`BoundaryResolution.updatable`) ahead of
+- **Live Session (`/stream/live`):** Routed inline live updates via
+  `BoundaryResolution.updatable(..., defer: false)` (`"Connecting..."` →
+  `"Live Tick 1..."` → `"Live Tick 2..."` → `"Live Online..."`).
+- **Out-of-Order (`/stream/defer`):** Flushes `<app-shell>` and routed Light-DOM
+  `<fallback>` skeletons immediately, resolves `fast-cache`
+  (`BoundaryResolution.inline`), `shell-summary`
+  (`BoundaryResolution.inlineCurrent`), and Shadow-DOM `shadow-audit`
+  (auto-downgraded inline from `BoundaryResolution.defer`) at the cursor,
+  patches `live-cpu` and `live-mem` (`BoundaryResolution.updatable`) ahead of
   `slow-report` (`BoundaryResolution.defer`) via `<template for="wb...">`, and
   multiplexes concurrent live CPU and memory updates.
 
@@ -109,7 +111,7 @@ steps.)*
   ```sh
   curl -i "http://127.0.0.1:8080/_webui/templates?t=metric-card&inv=00"
   ```
-- **Progressive `<boundary>` HTML streaming (in-order, live, and out-of-order DPU):**
+- **Progressive `<boundary>` HTML streaming (in-order, live, and routed out-of-order DPU):**
   ```sh
   curl -i -N http://127.0.0.1:8080/stream
   curl -i -N http://127.0.0.1:8080/stream/live

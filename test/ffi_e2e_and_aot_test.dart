@@ -104,7 +104,6 @@ void main() {
         expect(match.group(0), contains('nonce="$nonce"'));
       }
       expect(html, isNot(contains('/streaming.js')));
-      expect(html, isNot(contains('/islands.js')));
       expect(
         html,
         matches(
@@ -243,7 +242,6 @@ void main() {
       ).allMatches(finalStreamRes.body)) {
         expect(match.group(0), contains('nonce="$finalStreamNonce"'));
       }
-      expect(finalStreamRes.body, isNot(contains('/index.js')));
       expect(
         finalStreamRes.body,
         matches(
@@ -256,12 +254,14 @@ void main() {
         finalStreamRes.body,
         matches(
           RegExp(
-            '<script type="module"[^>]*src="/islands\\.js"[^>]*nonce="$finalStreamNonce"',
+            '<script type="module"[^>]*src="/index\\.js"[^>]*nonce="$finalStreamNonce"',
           ),
         ),
       );
+      expect(finalStreamRes.body, contains('<header class="site-header">'));
       expect(finalStreamRes.body, contains('Summary Boundary Ready'));
       expect(finalStreamRes.body, contains('Final Boundary Complete'));
+      expect(finalStreamRes.body, isNot(contains('<template for=')));
       expect(finalStreamRes.body, matches(terminalRecordPattern));
 
       final liveStreamRes = await client.get(
@@ -278,10 +278,12 @@ void main() {
       ).allMatches(liveStreamRes.body)) {
         expect(match.group(0), contains('nonce="$liveStreamNonce"'));
       }
+      expect(liveStreamRes.body, contains('<header class="site-header">'));
       expect(liveStreamRes.body, contains('Connecting...'));
       expect(liveStreamRes.body, contains('Live Tick 1'));
       expect(liveStreamRes.body, contains('Live Online'));
       expect(liveStreamRes.body, contains('Live Summary Ready'));
+      expect(liveStreamRes.body, isNot(contains('<template for=')));
       expect(liveStreamRes.body, matches(terminalRecordPattern));
 
       final headStreamRes = await client.head(
@@ -293,7 +295,7 @@ void main() {
       expect(headStreamRes.bodyBytes, isEmpty);
     });
 
-    test('6. GET /stream/defer streams entry-document <fallback> placeholders, out-of-order <template for="wb..."> DPU patches, inlineCurrent, and concurrent live updates', () async {
+    test('6. GET /stream/defer streams routed Light-DOM <outlet /> <fallback> placeholders, Shadow-DOM auto-inline fallback, out-of-order <template for="wb..."> DPU patches, inlineCurrent, and concurrent live updates', () async {
       final terminalRecordPattern = RegExp(
         r'\[\s*\d+\s*,\s*4\s*,\s*0\s*,\s*\{\s*\}\s*\]',
       );
@@ -315,7 +317,7 @@ void main() {
         expect(match.group(0), contains('nonce="$deferNonce"'));
       }
 
-      expect(html, isNot(contains('/index.js')));
+      expect(html, contains('<header class="site-header">'));
       expect(
         html,
         matches(
@@ -328,26 +330,32 @@ void main() {
         html,
         matches(
           RegExp(
-            '<script type="module"[^>]*src="/islands\\.js"[^>]*nonce="$deferNonce"',
+            '<script type="module"[^>]*src="/index\\.js"[^>]*nonce="$deferNonce"',
           ),
         ),
       );
 
-      // 1. Inline boundaries (fast-cache + shell-summary via inlineCurrent) flushed in shell.
+      // 1. Inline boundaries (fast-cache, shell-summary via inlineCurrent, and
+      //    Shadow-DOM shadow-audit auto-downgraded from BoundaryResolution.defer)
+      //    flush in order inside the routed shell.
       final fastInlinePos = html.indexOf(
         'Fast Cache Hit — Zero Template Patch Overhead',
       );
       final currentInlinePos = html.indexOf(
         'Shell Summary Ready from Retained Initial State',
       );
+      final shadowInlinePos = html.indexOf(
+        'Shadow-DOM Boundary Resolved Inline (!boundary.deferrable)',
+      );
       expect(fastInlinePos, greaterThan(0));
       expect(currentInlinePos, greaterThan(fastInlinePos));
+      expect(shadowInlinePos, greaterThan(currentInlinePos));
 
       // 2. Shell <fallback> skeletons flushed in declaration order (slow-report before live-cpu & live-mem).
       final slowFallbackPos = html.indexOf('Loading slow analytics report…');
       final cpuFallbackPos = html.indexOf('Connecting CPU telemetry feed…');
       final memFallbackPos = html.indexOf('Connecting memory telemetry feed…');
-      expect(slowFallbackPos, greaterThan(currentInlinePos));
+      expect(slowFallbackPos, greaterThan(shadowInlinePos));
       expect(cpuFallbackPos, greaterThan(slowFallbackPos));
       expect(memFallbackPos, greaterThan(cpuFallbackPos));
 
@@ -392,7 +400,6 @@ void main() {
       if (compiledPublicDir != null) {
         for (final bundlePath in const <String>[
           '/index.js',
-          '/islands.js',
           '/streaming.js',
           '/transitions.css',
         ]) {
@@ -403,7 +410,7 @@ void main() {
             .listSync()
             .map((e) => p.basename(e.path))
             .toList(growable: false);
-        // esbuild --splitting emits shared/lazy chunks (including streaming-dpu-fallback) alongside index.js, islands.js, & streaming.js.
+        // esbuild --splitting emits shared/lazy chunks (including streaming-dpu-fallback) alongside index.js & streaming.js.
         expect(
           publicEntries.where((name) => name.endsWith('.js')).length,
           greaterThanOrEqualTo(4),

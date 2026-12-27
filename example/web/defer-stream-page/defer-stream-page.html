@@ -1,0 +1,61 @@
+<template>
+  <h1>{{pageTitle}}</h1>
+  <p class="intro">
+    Routed Light-DOM <code>&lt;boundary defer&gt;</code> slots inside
+    <code>&lt;app-shell&gt;</code> flush the layout shell and
+    <code>&lt;fallback&gt;</code> skeletons immediately, resolve out of order
+    via Declarative Partial Updates (<code>&lt;template for="wb…"&gt;</code>),
+    auto-downgrade Shadow-DOM boundaries inline, and multiplex concurrent live
+    <code>Stream&lt;RenderState&gt;</code> feeds.
+  </p>
+
+  <h2>1. Fast Cache Hit (Inline at Cursor)</h2>
+  <boundary name="fast-cache">
+    <metric-card label="{{fastCache}}"></metric-card>
+  </boundary>
+
+  <h2>2. Shell Retained State (Inline via resumeCurrent)</h2>
+  <boundary name="shell-summary">
+    <metric-card label="{{shellSummary}}"></metric-card>
+  </boundary>
+
+  <h2>3. Encapsulated Shadow-DOM Widget (Non-Deferrable Auto-Inline)</h2>
+  <shadow-status></shadow-status>
+
+  <h2>4. Slow Analytics Report (Deferred Out-of-Order in Light-DOM Route)</h2>
+  <boundary name="slow-report" defer>
+    <fallback>
+      <div class="defer-fallback" aria-busy="true">
+        Loading slow analytics report…
+      </div>
+    </fallback>
+    <metric-card label="{{slowReport}}"></metric-card>
+  </boundary>
+
+  <div class="defer-grid">
+    <section class="defer-slot-card">
+      <h2>5. Live CPU Feed (Deferred Updatable)</h2>
+      <boundary name="live-cpu" defer>
+        <fallback>
+          <div class="defer-fallback" aria-busy="true">
+            Connecting CPU telemetry feed…
+          </div>
+        </fallback>
+        <telemetry-feed></telemetry-feed>
+      </boundary>
+    </section>
+
+    <section class="defer-slot-card">
+      <h2>6. Live Memory &amp; Island (Deferred Updatable)</h2>
+      <boundary name="live-mem" defer>
+        <fallback>
+          <div class="defer-fallback" aria-busy="true">
+            Connecting memory telemetry feed…
+          </div>
+        </fallback>
+        <telemetry-feed></telemetry-feed>
+        <app-counter></app-counter>
+      </boundary>
+    </section>
+  </div>
+</template>

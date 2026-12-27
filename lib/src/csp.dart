@@ -46,8 +46,9 @@ final class WebUICspConfig {
   /// static asset routes.
   final bool htmlOnly;
 
-  /// Whether to append `data:` to `style-src-elem` for `webui build --css module`
-  /// import-map stylesheets.
+  /// Whether to append `data:` to `style-src-elem` for
+  /// `webui build --css module` or per-component `*.module.css` import-map
+  /// stylesheets.
   final bool allowCssModuleDataUris;
 
   /// Whether to append `require-trusted-types-for 'script'` and

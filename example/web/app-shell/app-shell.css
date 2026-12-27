@@ -8,6 +8,8 @@
   --surface: light-dark(#ffffff, #151e30);
   --border: light-dark(#d5dbea, #2a3752);
   --muted: light-dark(#46536b, #9aa8c2);
+  --skeleton-tone: color-mix(in oklab, var(--surface) 88%, currentColor);
+  --skeleton-highlight: color-mix(in oklab, var(--surface) 76%, currentColor);
 }
 
 * {

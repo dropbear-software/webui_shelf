@@ -262,7 +262,7 @@ final class FakeWebUIRenderer implements WebUIRenderer {
 }
 
 /// Deterministic in-memory [WebUIStreamSessionHandle] double mimicking WebUI
-/// `v3.6.0` Rust `ContinuationVm` and `SessionCore` state transitions (`start`,
+/// `v3.6.2` Rust `ContinuationVm` and `SessionCore` state transitions (`start`,
 /// `resume`, `resumeCurrent`, `deferredCount`, `update`, `advance`, `close`,
 /// `_retainedState` top-level overlays, `at_body_end` gating, and
 /// 128-updatable-occurrence enforcement).

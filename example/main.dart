@@ -129,7 +129,6 @@ Handler buildExampleHandler({
       .addHandler(
         (Request request) => delivery.streamHtml(
           request,
-          requestPath: '/stream',
           initialState: RenderState.fromMap(<String, Object?>{
             ...htmlShellState(request),
             'streaming': true,
@@ -143,6 +142,7 @@ Handler buildExampleHandler({
                   'label': 'Connecting...',
                 }),
                 updates: liveStatusUpdates(),
+                defer: false,
               );
             }
             return BoundaryResolution.inline(
@@ -197,9 +197,8 @@ Handler buildExampleHandler({
           initialState: RenderState.fromMap(<String, Object?>{
             ...htmlShellState(request),
             'streaming': true,
-            'deferStream': true,
             'title': 'Out-of-Order Stream — webui_shelf',
-            'pageTitle': 'Out-of-Order DPU Boundary Stream',
+            'pageTitle': 'Routed Out-of-Order DPU Boundary Stream',
             'shellSummary': 'Shell Summary Ready from Retained Initial State',
           }),
           onBoundary: (boundary) => switch (boundary.name) {
@@ -209,6 +208,15 @@ Handler buildExampleHandler({
               }),
             ),
             'shell-summary' => const BoundaryResolution.inlineCurrent(),
+            'shadow-audit' => BoundaryResolution.defer(
+              Future<RenderState>.value(
+                RenderState.fromMap(const <String, Object?>{
+                  'shadowLabel':
+                      'Shadow-DOM Boundary Resolved Inline '
+                      '(!boundary.deferrable)',
+                }),
+              ),
+            ),
             'slow-report' => BoundaryResolution.defer(
               Future<RenderState>(() async {
                 await liveInitialReady.future;

@@ -8,6 +8,7 @@ import {
   viewTransitions,
 } from '@microsoft/webui-delivery/router.js';
 import './app-counter/app-counter.js';
+import './telemetry-feed/telemetry-feed.js';
 
 startRuntime({
   styles: inlineStyles,
