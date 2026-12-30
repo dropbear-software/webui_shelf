@@ -30,6 +30,7 @@ final class WebUICspConfig {
     this.htmlOnly = true,
     this.allowCssModuleDataUris = false,
     this.trustedTypes = false,
+    this.trustedTypesPolicyName = 'webui',
     this.extraTrustedTypesPolicies = const <String>[],
     this.scriptSrc = const <String>["'self'"],
     this.styleSrcElem = const <String>["'self'"],
@@ -52,12 +53,22 @@ final class WebUICspConfig {
   final bool allowCssModuleDataUris;
 
   /// Whether to append `require-trusted-types-for 'script'` and
-  /// `trusted-types webui` (plus [extraTrustedTypesPolicies]).
+  /// `trusted-types <trustedTypesPolicyName>` (plus
+  /// [extraTrustedTypesPolicies]).
   final bool trustedTypes;
 
-  /// Additional Trusted Types policy names appended after `webui` when
-  /// [trustedTypes] is `true` (for example `['default']` for FAST `<f-template>`
-  /// string templates).
+  /// Primary Trusted Types policy name emitted first in `trusted-types` when
+  /// [trustedTypes] is `true`.
+  ///
+  /// Defaults to `'webui'`, which `@microsoft/webui-framework` creates lazily
+  /// with zero client setup. When overriding this to a custom policy name, pair
+  /// it on the client with `trustedTypes: trustedTypesPolicy('<name>')` in
+  /// `startRuntime(...)` (and `startStreaming(...)` on streamed pages).
+  final String trustedTypesPolicyName;
+
+  /// Additional Trusted Types policy names appended after
+  /// [trustedTypesPolicyName] when [trustedTypes] is `true` (for example
+  /// `['default']` for FAST `<f-template>` string templates).
   final List<String> extraTrustedTypesPolicies;
 
   /// Source expressions included in `script-src` alongside `'nonce-<N>'`.
@@ -237,6 +248,15 @@ final class _CompiledCspTemplate {
     _validateSourceTokens(config.styleSrcElem, 'config.styleSrcElem');
     _validateSourceTokens(config.connectSrc, 'config.connectSrc');
 
+    if (!_isValidTrustedTypesPolicyName(config.trustedTypesPolicyName)) {
+      throw ArgumentError.value(
+        config.trustedTypesPolicyName,
+        'config.trustedTypesPolicyName',
+        'Must match anchored Trusted Types policy syntax '
+            r'(^[A-Za-z0-9#=_/@.%-]+$).',
+      );
+    }
+
     for (var i = 0; i < config.extraTrustedTypesPolicies.length; i++) {
       final policy = config.extraTrustedTypesPolicies[i];
       if (!_isValidTrustedTypesPolicyName(policy)) {
@@ -306,7 +326,7 @@ final class _CompiledCspTemplate {
 
     String? trustedTypesSuffix;
     if (config.trustedTypes) {
-      final policies = <String>['webui'];
+      final policies = <String>[config.trustedTypesPolicyName];
       for (final extra in config.extraTrustedTypesPolicies) {
         if (!policies.contains(extra)) {
           policies.add(extra);

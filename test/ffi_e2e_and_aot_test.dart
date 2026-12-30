@@ -47,6 +47,8 @@ void main() {
         );
       }
       File(protocolPath).copySync(p.join(publicTempDir.path, 'protocol.bin'));
+      File(p.join(publicTempDir.path, 'webui.toml'))
+          .writeAsStringSync('[app]\n');
       File(p.join(publicTempDir.path, 'app.js'))
           .writeAsStringSync('export const booted = true;\n');
 
@@ -81,7 +83,7 @@ void main() {
       expect(getRes.headers['content-type'], equals(webuiHtmlContentType));
       expect(getRes.headers['cache-control'], equals(webuiNoStoreCacheControl));
       expect(getRes.headers['x-content-type-options'], equals('nosniff'));
-      expect(getRes.headers['vary'], equals('Accept, X-WebUI-Inventory'));
+      expect(getRes.headers['vary'], equals('Accept, X-WebUI-Style-Inventory'));
 
       final csp = getRes.headers['content-security-policy']!;
       final nonceMatch = RegExp(r"'nonce-([A-Za-z0-9_-]{22})'").firstMatch(csp);
@@ -125,28 +127,33 @@ void main() {
       expect(headRes.bodyBytes, isEmpty);
     });
 
-    test('2. GET /users/42 negotiates WebUI PartialResponse JSON and deduplicates templates via X-WebUI-Inventory', () async {
+    test('2. GET /users/42 negotiates WebUI v3.7.0 PartialResponse JSON and deduplicates componentStyles via X-WebUI-Style-Inventory', () async {
       final firstRes = await client.get(
         baseUri.replace(path: '/users/42'),
         headers: const <String, String>{
           'Accept': 'application/json',
-          'X-WebUI-Inventory': '00',
+          'X-WebUI-Style-Inventory': '00',
         },
       );
       expect(firstRes.statusCode, equals(200));
       expect(firstRes.headers['content-type'], equals(webuiJsonContentType));
-      expect(firstRes.headers['vary'], equals('Accept, X-WebUI-Inventory'));
+      expect(
+        firstRes.headers['vary'],
+        equals('Accept, X-WebUI-Style-Inventory'),
+      );
 
       final firstJson = jsonDecode(firstRes.body) as Map<String, Object?>;
+      expect(firstJson.containsKey('templates'), isFalse);
+      expect(firstJson.containsKey('inventory'), isFalse);
       expect(
         firstJson.keys,
         containsAll(const <String>[
-          'state',
-          'templates',
+          'buildId',
+          'styleInventory',
           'componentStyles',
-          'inventory',
           'path',
           'chain',
+          'state',
         ]),
       );
       expect(firstJson['path'], equals('/users/42'));
@@ -154,32 +161,62 @@ void main() {
       final state = firstJson['state'] as Map<String, Object?>;
       expect(state['userName'], equals('Ada Lovelace'));
 
-      final firstTemplates = firstJson['templates'] as Map<String, Object?>;
-      expect(firstTemplates, isNotEmpty);
-      final returnedInventory = firstJson['inventory']! as String;
-      expect(returnedInventory, isNotEmpty);
+      final buildId = firstJson['buildId']! as String;
+      expect(buildId, isNotEmpty);
+      final returnedStyleInventory = firstJson['styleInventory']! as String;
+      expect(returnedStyleInventory, isNotEmpty);
 
-      // Repeat navigation with returned inventory hex: known templates are omitted!
+      final firstComponentStyles =
+          firstJson['componentStyles']! as Map<String, Object?>;
+      final firstResources =
+          firstComponentStyles['resources']! as Map<String, Object?>;
+      expect(firstResources, isNotEmpty);
+
+      // Warm repeat navigation with raw styleInventory hex: known component styles are omitted.
       final secondRes = await client.get(
         baseUri.replace(path: '/users/42'),
         headers: <String, String>{
           'Accept': 'application/json',
-          'X-WebUI-Inventory': returnedInventory,
+          'X-WebUI-Style-Inventory': returnedStyleInventory,
         },
       );
       expect(secondRes.statusCode, equals(200));
       final secondJson = jsonDecode(secondRes.body) as Map<String, Object?>;
-      final secondTemplates = secondJson['templates'] as Map<String, Object?>;
-      expect(secondTemplates, isEmpty);
+      expect(secondJson.containsKey('templates'), isFalse);
+      expect(secondJson.containsKey('inventory'), isFalse);
+      final secondResources =
+          (secondJson['componentStyles']! as Map<String, Object?>)['resources']!
+              as Map<String, Object?>;
+      expect(secondResources, isEmpty);
+
+      // Warm repeat navigation with build-guarded <buildId>:<styleInventory> token.
+      final guardedRes = await client.get(
+        baseUri.replace(path: '/users/42'),
+        headers: <String, String>{
+          'Accept': 'application/json',
+          'X-WebUI-Style-Inventory': '$buildId:$returnedStyleInventory',
+        },
+      );
+      expect(guardedRes.statusCode, equals(200));
+      final guardedJson = jsonDecode(guardedRes.body) as Map<String, Object?>;
+      final guardedResources =
+          (guardedJson['componentStyles']!
+                  as Map<String, Object?>)['resources']!
+              as Map<String, Object?>;
+      expect(guardedResources, isEmpty);
     });
 
-    test('3. GET /users/999 preserves domain 404 ({} on partial JSON, route SSR HTML on text/html) and POST /_webui/templates returns 405', () async {
+    test('3. GET /users/999 preserves domain 404 ({} on partial JSON, route SSR HTML on text/html)', () async {
       final partial404 = await client.get(
         baseUri.replace(path: '/users/999'),
         headers: const <String, String>{'Accept': 'application/json'},
       );
       expect(partial404.statusCode, equals(404));
       expect(partial404.headers['content-type'], equals(webuiJsonContentType));
+      expect(
+        partial404.headers['vary'],
+        equals('Accept, X-WebUI-Style-Inventory'),
+      );
       expect(partial404.body, equals('{}'));
 
       final html404 = await client.get(
@@ -191,38 +228,9 @@ void main() {
       // Route-specific 404 text (not overwritten by Cascade notFoundHandler's '404 Page Not Found').
       expect(html404.body, contains('Unknown User'));
       expect(html404.body, isNot(contains('404 Page Not Found')));
-
-      final postTemplates = await client.post(
-        baseUri.replace(
-          path: '/_webui/templates',
-          queryParameters: const <String, String>{'t': 'metric-card'},
-        ),
-      );
-      expect(postTemplates.statusCode, equals(405));
-      expect(postTemplates.headers['allow'], equals('GET, HEAD'));
     });
 
-    test('4. GET /_webui/templates?t=metric-card&inv=00 delivers on-demand component template JSON', () async {
-      final res = await client.get(
-        baseUri.replace(
-          path: '/_webui/templates',
-          queryParameters: const <String, String>{
-            't': 'metric-card',
-            'inv': '00',
-          },
-        ),
-      );
-      expect(res.statusCode, equals(200));
-      expect(res.headers['content-type'], equals(webuiJsonContentType));
-      expect(res.headers['cache-control'], equals(webuiNoStoreCacheControl));
-      expect(res.headers['vary'], equals('X-WebUI-Inventory'));
-
-      final decoded = jsonDecode(res.body) as Map<String, Object?>;
-      expect(res.body, contains('metric-card'));
-      expect(decoded, isNotEmpty);
-    });
-
-    test('5. GET /stream and GET /stream/live stream progressive boundaries, live updates, and terminal records', () async {
+    test('4. GET /stream and GET /stream/live stream progressive boundaries, live updates, and terminal records', () async {
       final terminalRecordPattern = RegExp(
         r'\[\s*\d+\s*,\s*4\s*,\s*0\s*,\s*\{\s*\}\s*\]',
       );
@@ -295,7 +303,7 @@ void main() {
       expect(headStreamRes.bodyBytes, isEmpty);
     });
 
-    test('6. GET /stream/defer streams routed Light-DOM <outlet /> <fallback> placeholders, Shadow-DOM auto-inline fallback, out-of-order <template for="wb..."> DPU patches, inlineCurrent, and concurrent live updates', () async {
+    test('5. GET /stream/defer streams routed Light-DOM <outlet /> <fallback> placeholders, Shadow-DOM auto-inline fallback, out-of-order <template for="wb..."> DPU patches, inlineCurrent, and concurrent live updates', () async {
       final terminalRecordPattern = RegExp(
         r'\[\s*\d+\s*,\s*4\s*,\s*0\s*,\s*\{\s*\}\s*\]',
       );
@@ -389,7 +397,7 @@ void main() {
       expect(html, matches(terminalRecordPattern));
     });
 
-    test('7. Blocks /protocol.bin, /PROTOCOL.BIN, and /%70rotocol.bin with 404 while serving public assets and esbuild split bundles', () async {
+    test('6. Blocks /protocol.bin, /PROTOCOL.BIN, /%70rotocol.bin, and /webui.toml with 404 while serving public assets and esbuild split AOT route chunks', () async {
       final allowedAsset = await client.get(baseUri.replace(path: '/app.js'));
       expect(allowedAsset.statusCode, equals(200));
       expect(
@@ -410,19 +418,44 @@ void main() {
             .listSync()
             .map((e) => p.basename(e.path))
             .toList(growable: false);
-        // esbuild --splitting emits shared/lazy chunks (including streaming-dpu-fallback) alongside index.js & streaming.js.
+        final jsEntries = publicEntries
+            .where((name) => name.endsWith('.js'))
+            .toList(growable: false);
+        // esbuild --splitting emits shared/lazy chunks plus split AOT route chunks alongside index.js & streaming.js.
         expect(
-          publicEntries.where((name) => name.endsWith('.js')).length,
-          greaterThanOrEqualTo(4),
+          jsEntries.length,
+          greaterThanOrEqualTo(5),
           reason:
-              'Expected split ESM chunks in public/: ${publicEntries.join(', ')}',
+              'Expected split ESM and AOT route chunks in public/: ${publicEntries.join(', ')}',
         );
+        final aotRouteChunks = jsEntries
+            .where(
+              (name) =>
+                  name != 'index.js' &&
+                  name != 'streaming.js' &&
+                  !name.startsWith('chunk-'),
+            )
+            .toList(growable: false);
+        expect(
+          aotRouteChunks,
+          isNotEmpty,
+          reason:
+              'Expected dynamically imported split AOT route chunks in public/: ${jsEntries.join(', ')}',
+        );
+        for (final chunkName in aotRouteChunks) {
+          final chunkRes = await client.get(
+            baseUri.replace(path: '/$chunkName'),
+          );
+          expect(chunkRes.statusCode, equals(200), reason: chunkName);
+        }
       }
 
       for (final rawBlocked in <String>[
         '/protocol.bin',
         '/PROTOCOL.BIN',
         '/%70rotocol.bin',
+        '/webui.toml',
+        '/WEBUI.TOML',
       ]) {
         final rawReq = http.Request(
           'GET',
@@ -433,7 +466,7 @@ void main() {
       }
     });
 
-    test('8. Subprocess example/main.dart --port=0 serves 200 / and /stream/defer, blocks /protocol.bin with 404, and drains cleanly on SIGINT', () async {
+    test('7. Subprocess example/main.dart --port=0 serves 200 / and /stream/defer, blocks /protocol.bin with 404, and drains cleanly on SIGINT', () async {
       final proc = await Process.start(Platform.resolvedExecutable, <String>[
         'example/main.dart',
         '--protocol',
@@ -773,12 +806,15 @@ _resolveOrCompileTestAssets() async {
     );
   }
 
-  final tempOut = Directory.systemTemp.createTempSync(
-    'webui_shelf_test_build_',
-  );
+  final testBuildsRoot = Directory(p.join('.dart_tool', 'test_builds'))
+    ..createSync(recursive: true);
+  final tempOut = testBuildsRoot.createTempSync('webui_shelf_test_build_');
 
   final nodeModulesDir = Directory(p.join('example', 'web', 'node_modules'));
   if (nodeModulesDir.existsSync()) {
+    final defaultWebuiDir = Directory(p.join('example', 'web', '.webui'));
+    final beforeSnapshot = _snapshotDirectoryTree(defaultWebuiDir);
+
     final buildResult = await Process.run(Platform.resolvedExecutable, <String>[
       '--packages=tool/empty_package_config.json',
       'tool/build_example.dart',
@@ -793,6 +829,17 @@ _resolveOrCompileTestAssets() async {
         '${buildResult.stdout}\n${buildResult.stderr}',
       );
     }
+
+    final afterSnapshot = _snapshotDirectoryTree(defaultWebuiDir);
+    if (!_directorySnapshotsEqual(beforeSnapshot, afterSnapshot)) {
+      tempOut.deleteSync(recursive: true);
+      throw StateError(
+        '`tool/build_example.dart --out ${tempOut.path}` mutated '
+        '`example/web/.webui` (beforeExists=${beforeSnapshot != null}, '
+        'afterExists=${afterSnapshot != null}).',
+      );
+    }
+
     final builtProtocol = File(p.join(tempOut.path, 'protocol.bin'));
     final builtPublic = Directory(p.join(tempOut.path, 'public'));
     if (!builtProtocol.existsSync() ||
@@ -822,6 +869,7 @@ _resolveOrCompileTestAssets() async {
   }
 
   final builtProtocolPath = p.join(tempOut.path, 'protocol.bin');
+  final fallbackModulesOut = p.join(tempOut.path, 'modules');
   final result = await Process.run(
     webuiCli,
     <String>[
@@ -829,6 +877,8 @@ _resolveOrCompileTestAssets() async {
       'example/web',
       '--out',
       builtProtocolPath,
+      '--modules-out',
+      fallbackModulesOut,
       '--plugin',
       'webui',
       '--css',
@@ -898,4 +948,44 @@ void _copyDirectoryRecursiveSync(Directory source, Directory target) {
       entity.copySync(p.join(target.path, name));
     }
   }
+}
+
+Map<String, List<int>>? _snapshotDirectoryTree(Directory root) {
+  if (!root.existsSync()) {
+    return null;
+  }
+  final files = <String, List<int>>{};
+  for (final entity in root.listSync(recursive: true, followLinks: false)) {
+    if (entity is File) {
+      final rel = p.posix.joinAll(
+        p.split(p.relative(entity.path, from: root.path)),
+      );
+      files[rel] = entity.readAsBytesSync();
+    }
+  }
+  return files;
+}
+
+bool _directorySnapshotsEqual(
+  Map<String, List<int>>? a,
+  Map<String, List<int>>? b,
+) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a == null || b == null || a.length != b.length) {
+    return false;
+  }
+  for (final entry in a.entries) {
+    final other = b[entry.key];
+    if (other == null || other.length != entry.value.length) {
+      return false;
+    }
+    for (var i = 0; i < other.length; i++) {
+      if (other[i] != entry.value[i]) {
+        return false;
+      }
+    }
+  }
+  return true;
 }

@@ -6,14 +6,14 @@ description: >-
   <template for="wb...">), live Stream<RenderState> updates, stream concurrency
   limiting, or streaming diagnostics with package:webui_shelf
   (delivery.streamHtml, BoundaryResolution, WebUIStreamLimiter, and
-  @microsoft/webui-framework/streaming-runtime.js) on WebUI v3.6.2.
+  @microsoft/webui-framework/streaming-runtime.js) on WebUI v3.7.0.
 ---
 
 # Progressive `<boundary>` HTML Streaming with `package:webui_shelf`
 
 ## Unified `delivery.streamHtml` & `BoundaryResolution`
 
-`WebUIDelivery.streamHtml` drives all WebUI `v3.6.2` progressive streaming modes from one declarative `onBoundary` callback (`FutureOr<BoundaryResolution> Function(BoundaryDescriptor boundary)`):
+`WebUIDelivery.streamHtml` drives all WebUI `v3.7.0` progressive streaming modes from one declarative `onBoundary` callback (`FutureOr<BoundaryResolution> Function(BoundaryDescriptor boundary)`):
 
 | Variant | Commit Method & Mode | When to Use |
 | --- | --- | --- |
@@ -28,19 +28,19 @@ description: >-
 - **Preflight & transport guarantees:** `delivery.streamHtml` allocates zero native resources before `onListen`, sets `shelf.io.buffer_output: false`, `X-Accel-Buffering: no`, `Cache-Control: no-store`, and `Vary: Accept`, short-circuits `HEAD` (`200 OK` without `Content-Length` or FFI work), and short-circuits accidental client-router partial probes (`Accept: application/json`) to an empty `200 OK` `text/html; charset=utf-8` response (`Content-Length: 0`, `Cache-Control: no-store`, `Vary: Accept`).
 - **Automatic `!boundary.deferrable` downgrade:** `<boundary>` occurrences directly or transitively inside ShadowRoots have `boundary.deferrable == false`. Returning `defer`, `deferCurrent`, or `updatable` (`defer: true`) for a ShadowRoot boundary automatically downgrades to inline resolution at the HTML cursor instead of throwing `boundary-not-deferrable`.
 
-## Four Mandatory WebUI `v3.6.2` Streaming Invariants
+## Four Mandatory WebUI `v3.7.0` Streaming Invariants
 
 1. **Match `<boundary>` placement to `boundary.deferrable` (Light DOM vs. Shadow DOM):**
    - **Out-of-order DPU deferral (`<fallback>` and `defer`)** is supported across all Document TreeScope (Light DOM) HTML parents outside ShadowRoots — entry `<body>` / `<if>`, Light-DOM `<template>` component templates, and child routes mounted inside a Light-DOM `<outlet />` layout shell (`<route path="/" component="app-shell">`). Enclosing Light-DOM layout shells hydrate immediately on Chunk 1 while inner deferred boundaries resolve out of order before `</body>` (pass `spans: streamingSpans` to `startStreaming` whenever `<boundary>` lives inside a component or `<outlet />` child route).
    - **ShadowRoot-enclosed `<boundary>` slots** (`boundary.deferrable == false`) reject `<fallback>` and `defer` at compile time (`boundary-not-deferrable`), and remain valid for in-order inline streaming (Shadow DOM components *inside* a Light-DOM deferrable `<boundary>` are fully supported).
    - Never place `<boundary>` inside a `<for>` body (`boundary-in-repeat`); wrap the entire `<for>` inside one `<boundary>` instead. Add `key="{{slotKey}}"` when a boundary-bearing component is reached from multiple static callsites in one entry traversal.
 2. **Use disjoint top-level retained-state keys across out-of-order boundaries:**
-   - In WebUI `v3.6.2`, `libwebui_ffi` scopes streaming continuation state projection strictly to the matched `<route>` chain (up to `4,096` frozen top-level keys per matched route). `session.start(initialState)` freezes initial retained state, and every `session.resume(id, state)` overlays its supplied top-level keys onto retained state (preserving omitted top-level keys), while `session.update(id, patch)` renders independently without mutating retained state.
+   - In WebUI `v3.7.0`, `libwebui_ffi` scopes streaming continuation state projection strictly to the matched `<route>` chain (up to `4,096` frozen top-level keys per matched route). `session.start(initialState)` freezes initial retained state, and every `session.resume(id, state)` overlays its supplied top-level keys onto retained state (preserving omitted top-level keys), while `session.update(id, patch)` renders independently without mutating retained state.
    - Give concurrent deferred boundaries and `*Current` boundaries disjoint top-level keys (`fastCache`, `slowReport`, `shellSummary`) rather than sharing generic keys.
-3. **Coordinate `WebUIRouter` (`excludePaths`) and `<head>` `startStreaming`:**
+3. **Coordinate `WebUIRouter` (`excludePaths` + `aotRoutes`) and `<head>` `startStreaming`:**
    - Gate `<script type="module" async src="/streaming.js" nonce="{{cspNonce}}">` in `<head>` behind `<if condition="streaming">` so buffered SPA pages download `0 B` of streaming coordinator JS.
-   - In WebUI `v3.6.2`, `WebUIRouter` (`web/index.ts`) works seamlessly on routed Light-DOM streamed pages: it lazily adopts `window.__webui.chain` from the first streaming checkpoint, falls back to a clean full-document navigation if a link is clicked while `webui:streaming:terminal` is still pending (cancelling the open HTTP stream), and performs normal partial JSON soft navigation back to buffered routes (`/`, `/users/42`) once streaming finishes while keeping `<app-shell>` mounted.
-   - Always list your streaming route prefixes in `excludePaths: ['/stream']` on `router.start(...)` so links *into* streaming URLs perform direct browser document navigations without an extra partial JSON probe.
+   - In WebUI `v3.7.0`, `WebUIRouter` (`web/index.ts`, configured with `aotRoutes: loadRouteAotClient`) works seamlessly on routed Light-DOM streamed pages: it lazily adopts `window.__webui.chain` from the first streaming checkpoint, falls back to a clean full-document navigation if a link is clicked while `webui:streaming:terminal` is still pending (cancelling the open HTTP stream), and performs normal partial JSON + AOT route-client soft navigation back to buffered routes (`/`, `/users/42`) once streaming finishes while keeping `<app-shell>` mounted.
+   - Always list your streaming route prefixes in `excludePaths: ['/stream']` on `router.start(...)` so links *into* streaming URLs perform direct browser document navigations without an extra partial JSON probe. If `WebUICspConfig.trustedTypesPolicyName` overrides default `'webui'`, pass matching `trustedTypes: trustedTypesPolicy('<name>')` to both `startStreaming(...)` and `startRuntime(...)`.
 4. **Configure `startStreaming(options?)` in `<head>` with `<script type="module" async>`:**
    - Author `web/streaming.ts` using `@microsoft/webui-framework/streaming-runtime.js`, bundle it with `esbuild --splitting` alongside `web/index.ts`, and load it in `<head>` with `async` on streamed pages:
      ```html

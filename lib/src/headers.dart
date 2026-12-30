@@ -3,7 +3,7 @@ import 'package:shelf/shelf.dart';
 /// Canonical `Content-Type` header value for UTF-8 HTML documents.
 const String webuiHtmlContentType = 'text/html; charset=utf-8';
 
-/// Canonical `Content-Type` header value for WebUI partial and template JSON.
+/// Canonical `Content-Type` header value for WebUI partial JSON.
 const String webuiJsonContentType = 'application/json';
 
 /// Canonical `Cache-Control` header value for content-addressed WebUI assets.
@@ -14,12 +14,8 @@ const String webuiImmutableCacheControl = 'public, max-age=31536000, immutable';
 const String webuiRevalidateCacheControl = 'no-cache';
 
 /// Canonical `Cache-Control` header value disabling storage of dynamic SSR,
-/// partial JSON, `/_webui/templates`, and progressive streaming responses.
+/// partial JSON, and progressive streaming responses.
 const String webuiNoStoreCacheControl = 'no-store';
-
-/// HTTP request header carrying the client's known component template hex
-/// bitmask (`X-WebUI-Inventory`).
-const String webuiInventoryHeader = 'X-WebUI-Inventory';
 
 /// HTTP request header sent by `@microsoft/webui-delivery` carrying the
 /// client's known component style bitmask (`X-WebUI-Style-Inventory`).
@@ -29,35 +25,18 @@ const String webuiStyleInventoryHeader = 'X-WebUI-Style-Inventory';
 /// client's build identifier (`X-WebUI-Build`).
 const String webuiBuildHeader = 'X-WebUI-Build';
 
-/// Request headers sent by `@microsoft/webui-delivery` on partial and template
-/// `fetch()` calls, suitable for CORS `Access-Control-Allow-Headers` allowlists.
+/// HTTP request header sent by `@microsoft/webui-delivery` (`'1'`) on
+/// speculative `routePreload()` partial fetches (`X-WebUI-Prefetch`).
+const String webuiPrefetchHeader = 'X-WebUI-Prefetch';
+
+/// Request headers sent by `@microsoft/webui-delivery` on partial route
+/// `fetch()` calls, suitable for CORS `Access-Control-Allow-Headers`
+/// allowlists.
 const List<String> webuiDeliveryRequestHeaders = <String>[
-  webuiInventoryHeader,
   webuiStyleInventoryHeader,
   webuiBuildHeader,
+  webuiPrefetchHeader,
 ];
-
-/// Maximum permitted character length for a single custom-element tag name in
-/// `GET /_webui/templates?t=...`.
-const int maxTemplateTagLength = 128;
-
-/// Maximum permitted raw query-string length on `GET /_webui/templates`.
-const int maxTemplatesQueryLength = 8192;
-
-final RegExp _customElementTagPattern = RegExp(
-  r'^[a-z][a-z0-9._-]*-[a-z0-9._-]*$',
-);
-
-const Set<String> _reservedHtmlHyphenatedTags = <String>{
-  'annotation-xml',
-  'color-profile',
-  'font-face',
-  'font-face-src',
-  'font-face-uri',
-  'font-face-format',
-  'font-face-name',
-  'missing-glyph',
-};
 
 /// Merges [requiredTokens] into an [existing] HTTP `Vary` header value without
 /// duplicating tokens case-insensitively or overwriting `Vary: *`.
@@ -256,11 +235,15 @@ String? resolveRequestPath(
   return null;
 }
 
-/// Validates an untrusted `X-WebUI-Inventory` or `?inv=` hex bitmask string.
+/// Validates an untrusted `X-WebUI-Style-Inventory` header token matching
+/// upstream `resolve_client_inventory` syntax.
 ///
-/// Returns `true` when [value] is empty or consists of an even number of ASCII
-/// hexadecimal characters (`<= maxLength`).
-bool validateInventoryHex(String value, {int maxLength = 4096}) {
+/// Returns `true` when [value] is empty, consists of an even number of ASCII
+/// hexadecimal characters (`<= maxLength`), or is a build-guarded
+/// `<buildId>:<hex>` token (`<= maxLength`) with a non-empty visible printable
+/// ASCII `<buildId>` (`0x21..0x7E`) before the final `':'` and an empty or
+/// even-length ASCII hexadecimal `<hex>` suffix after the final `':'`.
+bool validateStyleInventoryToken(String value, {int maxLength = 4096}) {
   if (maxLength < 2 || maxLength.isOdd) {
     throw ArgumentError.value(
       maxLength,
@@ -271,10 +254,31 @@ bool validateInventoryHex(String value, {int maxLength = 4096}) {
   if (value.isEmpty) {
     return true;
   }
-  if (value.length > maxLength || value.length.isOdd) {
+  if (value.length > maxLength) {
     return false;
   }
-  for (var i = 0; i < value.length; i++) {
+
+  final lastColon = value.lastIndexOf(':');
+  if (lastColon == -1) {
+    return _isValidEvenAsciiHexRange(value, 0, value.length);
+  }
+  if (lastColon <= 0) {
+    return false;
+  }
+  for (var i = 0; i < lastColon; i++) {
+    final cu = value.codeUnitAt(i);
+    if (cu < 0x21 || cu > 0x7E) {
+      return false;
+    }
+  }
+  return _isValidEvenAsciiHexRange(value, lastColon + 1, value.length);
+}
+
+bool _isValidEvenAsciiHexRange(String value, int start, int end) {
+  if ((end - start).isOdd) {
+    return false;
+  }
+  for (var i = start; i < end; i++) {
     final cu = value.codeUnitAt(i);
     final isDigit = cu >= 0x30 && cu <= 0x39;
     final isUpperHex = cu >= 0x41 && cu <= 0x46;
@@ -284,62 +288,6 @@ bool validateInventoryHex(String value, {int maxLength = 4096}) {
     }
   }
   return true;
-}
-
-/// Parses, validates, and deduplicates comma-separated custom-element tag names
-/// from `?t=` query parameters.
-///
-/// Enforces [maxTags] on raw comma-separated segments during scanning before
-/// regular-expression evaluation. Returns `null` when [rawValues] is empty or
-/// any segment is empty, exceeds [maxTemplateTagLength], fails custom-element
-/// ASCII syntax, or matches a reserved HTML hyphenated element name.
-List<String>? parseAndValidateTemplateTags(
-  List<String> rawValues, {
-  int maxTags = 64,
-}) {
-  if (maxTags < 1) {
-    throw ArgumentError.value(maxTags, 'maxTags', 'Must be at least 1.');
-  }
-  if (rawValues.isEmpty) {
-    return null;
-  }
-
-  var rawSegmentCount = 0;
-  final seen = <String>{};
-  final tags = <String>[];
-
-  for (final raw in rawValues) {
-    if (raw.isEmpty) {
-      return null;
-    }
-    var start = 0;
-    while (true) {
-      final commaIndex = raw.indexOf(',', start);
-      final end = commaIndex == -1 ? raw.length : commaIndex;
-      rawSegmentCount++;
-      if (rawSegmentCount > maxTags) {
-        return null;
-      }
-      final segmentLen = end - start;
-      if (segmentLen <= 0 || segmentLen > maxTemplateTagLength) {
-        return null;
-      }
-      final segment = raw.substring(start, end);
-      if (!_customElementTagPattern.hasMatch(segment) ||
-          _reservedHtmlHyphenatedTags.contains(segment)) {
-        return null;
-      }
-      if (seen.add(segment)) {
-        tags.add(segment);
-      }
-      if (commaIndex == -1) {
-        break;
-      }
-      start = commaIndex + 1;
-    }
-  }
-
-  return tags.isEmpty ? null : tags;
 }
 
 bool _containsForbiddenPathChar(String value) {

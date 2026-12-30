@@ -84,6 +84,7 @@ void main() {
     test('blocks server artifacts, percent-encoding tricks, dotfiles, and inner symlinks with 404 and zero immutable headers', () async {
       writeDistFile('protocol.bin', <int>[1, 2, 3, 4]);
       writeDistFile('sdk.json', '{}'.codeUnits);
+      writeDistFile('webui.toml', '[app]\n'.codeUnits);
       writeDistFile('libwebui_ffi.so', <int>[0x7f, 0x45, 0x4c, 0x46]);
       writeDistFile('libwebui_ffi.so.3.5.1', <int>[0x7f, 0x45, 0x4c, 0x46]);
       writeDistFile('libwebui_ffi.a', <int>[1, 2]);
@@ -140,6 +141,10 @@ void main() {
         '/protocol.bin.',
         '/protocol.bin%20',
         '/sdk.json',
+        '/webui.toml',
+        '/WEBUI.TOML',
+        '/%77ebui.toml',
+        '/webui%2etoml',
         '/libwebui_ffi.so',
         '/libwebui_ffi.so.3.5.1',
         '/libwebui_ffi.a',
@@ -296,6 +301,23 @@ void main() {
       );
       writeDistFile('index.js', 'console.log("app");'.codeUnits);
       writeDistFile('module.mjs', 'export default 42;'.codeUnits);
+      writeDistFile(
+        'routes/home.client.mjs',
+        'export function registerRoute() {}'.codeUnits,
+      );
+      writeDistFile('shards.json', '{"shards":[]}'.codeUnits);
+      writeDistFile('shell.0123456789abcdef.bin', <int>[
+        0x57,
+        0x55,
+        0x50,
+        0x32,
+      ]);
+      writeDistFile('shard.0123456789abcdef.bin', <int>[
+        0x57,
+        0x55,
+        0x50,
+        0x32,
+      ]);
       writeDistFile('engine.wasm', <int>[0x00, 0x61, 0x73, 0x6D]);
 
       final staticHandler = createWebUIStaticHandler(
@@ -361,7 +383,8 @@ void main() {
         expect(res304.headers['X-Content-Type-Options'], equals('nosniff'));
       }
 
-      // MIME overrides for .mjs and .wasm.
+      // MIME overrides for .mjs (including legitimate .client.mjs chunks),
+      // opt-in Service Worker WASM shard artifacts, and .wasm.
       final mjsRes = await staticHandler(
         Request('GET', Uri.parse('http://localhost/module.mjs')),
       );
@@ -370,6 +393,37 @@ void main() {
         mjsRes.headers['Content-Type'],
         equals('text/javascript; charset=utf-8'),
       );
+
+      final clientMjsRes = await staticHandler(
+        Request('GET', Uri.parse('http://localhost/routes/home.client.mjs')),
+      );
+      expect(clientMjsRes.statusCode, equals(200));
+      expect(
+        clientMjsRes.headers['Content-Type'],
+        equals('text/javascript; charset=utf-8'),
+      );
+      expect(
+        clientMjsRes.headers['Cache-Control'],
+        equals(webuiRevalidateCacheControl),
+      );
+      expect(clientMjsRes.headers['X-Content-Type-Options'], equals('nosniff'));
+
+      for (final shardUrl in <String>[
+        '/shards.json',
+        '/shell.0123456789abcdef.bin',
+        '/shard.0123456789abcdef.bin',
+      ]) {
+        final shardRes = await staticHandler(
+          Request('GET', Uri.parse('http://localhost$shardUrl')),
+        );
+        expect(shardRes.statusCode, equals(200), reason: shardUrl);
+        expect(
+          shardRes.headers['Cache-Control'],
+          equals(webuiRevalidateCacheControl),
+          reason: shardUrl,
+        );
+        expect(shardRes.headers['X-Content-Type-Options'], equals('nosniff'));
+      }
 
       final wasmRes = await staticHandler(
         Request('GET', Uri.parse('http://localhost/engine.wasm')),

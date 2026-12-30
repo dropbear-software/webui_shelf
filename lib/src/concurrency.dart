@@ -21,8 +21,8 @@ const String webuiStreamDoneContextKey = 'webui_shelf.stream_done';
 /// (`response.contentLength == null` and
 /// `response.context['shelf.io.buffer_output'] == false`) hold active slots
 /// after returning from the downstream handler. Buffered SSR HTML, JSON
-/// partials, `/_webui/templates`, `HEAD` requests, and static asset responses
-/// release their reservation immediately without stream wrapping.
+/// partials, `HEAD` requests, and static asset responses release their
+/// reservation immediately without stream wrapping.
 final class WebUIStreamLimiter {
   /// Creates an isolate-local [WebUIStreamLimiter] enforcing
   /// [maxConcurrentStreams].

@@ -4,7 +4,7 @@
 nonce middleware, progressive `<boundary>` HTML streaming (in-order,
 out-of-order Declarative Partial Updates, and live `Stream<RenderState>`
 feeds), and hardened static asset serving for
-[Microsoft WebUI `v3.6.2`](https://github.com/microsoft/webui/releases/tag/v3.6.2),
+[Microsoft WebUI `v3.7.0`](https://github.com/microsoft/webui/releases/tag/v3.7.0),
 built on `package:microsoft_webui` (`Dart ^3.14.0`).
 
 ## Library Split & Re-Exports
@@ -12,16 +12,15 @@ built on `package:microsoft_webui` (`Dart ^3.14.0`).
 `package:webui_shelf` exposes two public Dart libraries:
 
 1. `package:webui_shelf/webui_shelf.dart` — Pure-Shelf HTTP delivery
-   (`WebUIDelivery`, `/_webui/templates`, `streamHtml` + `BoundaryResolution`
-   and its six `final class` subtypes, `WebUIBoundaryHandler`,
-   `WebUIBoundaryFallback`, `WebUIStreamLimiter`, `webuiCspMiddleware`,
-   `acceptsWebUIPartial`, `isImmutableWebUIAsset`, and
-   `WebUIStreamDiagnostic`) with zero `dart:io` filesystem dependencies.
-   Re-exports `WebUIRenderer`, `HydrationPlugin`, `RenderState`,
-   `WebUIDocumentInjection`, `BoundaryDescriptor` (including `deferrable`),
-   `BoundaryKey` (`NoBoundaryKey`, `StringBoundaryKey`, `NumberBoundaryKey`),
-   `WebUIException`, and `webuiSdkVersion` (`'3.6.2'`) so downstream
-   applications only declare `webui_shelf` in `pubspec.yaml`.
+   (`WebUIDelivery`, `streamHtml` + `BoundaryResolution` and its six
+   `final class` subtypes, `WebUIBoundaryHandler`, `WebUIBoundaryFallback`,
+   `WebUIStreamLimiter`, `webuiCspMiddleware`, `acceptsWebUIPartial`,
+   `isImmutableWebUIAsset`, and `WebUIStreamDiagnostic`) with zero `dart:io`
+   filesystem dependencies. Re-exports `WebUIRenderer`, `HydrationPlugin`,
+   `RenderState`, `WebUIDocumentInjection`, `BoundaryDescriptor` (including
+   `deferrable`), `BoundaryKey` (`NoBoundaryKey`, `StringBoundaryKey`,
+   `NumberBoundaryKey`), `WebUIException`, and `webuiSdkVersion` (`'3.7.0'`) so
+   downstream applications only declare `webui_shelf` in `pubspec.yaml`.
 2. `package:webui_shelf/io.dart` — Filesystem static-asset `Handler`
    (`createWebUIStaticHandler`) built on `package:shelf_static`, enforcing
    server-artifact containment and WebUI immutable vs. revalidating cache
@@ -29,17 +28,17 @@ built on `package:microsoft_webui` (`Dart ^3.14.0`).
 
 ## Installation & Native SDK Setup
 
-### 1. Stage `.webui/sdk` (`3.6.2`) Offline
+### 1. Stage `.webui/sdk` (`3.7.0`) Offline
 
 `package:microsoft_webui`'s Native Assets build hook verifies and bundles
 `libwebui_ffi` from `<workspace_root>/.webui/sdk/` with zero network calls.
-Download `webui-sdk-3.6.2-<os>-<arch>.tar.gz` from the
-[WebUI `v3.6.2` release](https://github.com/microsoft/webui/releases/tag/v3.6.2),
+Download `webui-sdk-3.7.0-<os>-<arch>.tar.gz` from the
+[WebUI `v3.7.0` release](https://github.com/microsoft/webui/releases/tag/v3.7.0),
 verify its `.sha256` checksum, and extract:
 
 ```sh
 rm -rf .webui/sdk && mkdir -p .webui/sdk
-tar -xzmf webui-sdk-3.6.2-<os>-<arch>.tar.gz -C .webui/sdk
+tar -xzmf webui-sdk-3.7.0-<os>-<arch>.tar.gz -C .webui/sdk
 ```
 
 Contributors working against a local `microsoft/webui` Rust checkout
@@ -54,7 +53,7 @@ dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webu
 
 - **Git dependency (pre-`pub.dev` release):**
   Depend on `webui_shelf` via a single `git:` block in your application's
-  `pubspec.yaml` (`package:microsoft_webui` `v3.6.2` resolves transitively from
+  `pubspec.yaml` (`package:microsoft_webui` `v3.7.0` resolves transitively from
   upstream `microsoft/webui` with zero `dependency_overrides` or duplicate
   `microsoft_webui` entries needed):
   ```yaml
@@ -76,7 +75,7 @@ dart --packages=tool/empty_package_config.json tool/stage_local_sdk.dart ../webu
 
 `package:webui_shelf` ships four modular [Agent Skills](https://dart.dev/ai/package-skills)
 under `skills/` so coding agents (Antigravity, Gemini CLI, Claude Code, Cursor,
-Codex, Copilot) know canonical Microsoft WebUI `v3.6.2` HTML-first authoring,
+Codex, Copilot) know canonical Microsoft WebUI `v3.7.0` HTML-first authoring,
 offline `webui reference --path` lookup, CSP3 nonces, and Shelf streaming
 invariants out of the box:
 
@@ -86,9 +85,9 @@ dart run skills@ get -p webui_shelf --all
 
 *(Or install directly from Git via `dart run skills@ add https://github.com/dropbear-software/webui_shelf.git --all`.)*
 
-- **`webui-shelf-setup`** — Project layout, offline `.webui/sdk` `3.6.2` setup, `web/package.json` (`@microsoft/webui*@3.6.2`), `webui build` + `tsc --noEmit` + `esbuild --splitting`, `dart build cli` AOT binaries, and multi-isolate `shared: true` scaling.
-- **`webui-shelf-ui-authoring`** — Canonical WebUI `.html` / `.css` / `.ts` rules, `webui reference --path` offline reference loading, per-component `.link.css` / `.style.css` / `.module.css` overrides, opt-in `startRuntime` / `startStreaming` capabilities, `<for>` `Object.is` row updates, Light-DOM vs. Shadow-DOM `<boundary>` / `<fallback>` scope, and `webui --format json build` diagnostics.
-- **`webui-shelf-routing-and-csp`** — Per-route `WebUIDelivery`, `shelf_router` `HEAD`-before-`GET`, `Cascade(statusCodes: const [404])`, partial JSON navigation, `webuiCspMiddleware`, and `createWebUIStaticHandler`.
+- **`webui-shelf-setup`** — Project layout, offline `.webui/sdk` `3.7.0` setup, `web/package.json` (`@microsoft/webui*@3.7.0`), `webui build --modules-out web/.webui` + `tsc --noEmit` + `esbuild --splitting --alias:#webui/aot=./web/.webui/aot`, `dart build cli` AOT binaries, and multi-isolate `shared: true` scaling.
+- **`webui-shelf-ui-authoring`** — Canonical WebUI `.html` / `.css` / `.ts` rules, `webui reference --path` offline reference loading, `#webui/aot/*` AOT client registration, per-component `.link.css` / `.style.css` / `.module.css` overrides, opt-in `startRuntime` / `startStreaming` capabilities, `<for>` `Object.is` row updates, Light-DOM vs. Shadow-DOM `<boundary>` / `<fallback>` scope, and `webui --format json build` diagnostics.
+- **`webui-shelf-routing-and-csp`** — Per-route `WebUIDelivery`, `shelf_router` `HEAD`-before-`GET`, `Cascade(statusCodes: const [404])`, partial JSON `X-WebUI-Style-Inventory` negotiation, `webuiCspMiddleware` (`trustedTypesPolicyName`), and `createWebUIStaticHandler`.
 - **`webui-shelf-streaming`** — Unified `delivery.streamHtml` + `BoundaryResolution` (`inline`, `inlineCurrent`, `defer`, `deferCurrent`, `updatable`, `updatableCurrent`), routed Light-DOM `<outlet />` out-of-order DPU `<template for="wb...">`, `WebUIRouter` streamed-chain adoption & `excludePaths`, `WebUIStreamLimiter`, and `WebUIStreamDiagnostic`.
 
 ## Quick Start (`shelf_router` + `shelf_io`)
@@ -97,7 +96,7 @@ Application routers retain full ownership of URL matching, `:param` extraction,
 authentication, data loading, and HTTP status codes (`200`, `404`, `422`):
 
 - Mount static assets and your fallback `404` page in `Router(notFoundHandler: Cascade(statusCodes: const <int>[404])...)` so intentional domain `404`s (such as `/users/999`) and `405` responses are never discarded by `Cascade`'s default `[404, 405]` filter.
-- Register explicit `router.head(...)` before `router.get(...)` on buffered SSR routes so `shelf_router` preserves `HEAD` `Content-Length`, and use `router.all(...)` on `/_webui/templates` and streaming endpoints.
+- Register explicit `router.head(...)` before `router.get(...)` on buffered SSR routes so `shelf_router` preserves `HEAD` `Content-Length`, and use `router.all(...)` on streaming endpoints.
 
 ```dart
 import 'dart:io';
@@ -138,7 +137,6 @@ Future<void> main() async {
       .handler;
 
   final router = Router(notFoundHandler: notFound)
-    ..all('/_webui/templates', delivery.templatesHandler)
     ..head('/', home)
     ..get('/', home)
     ..all(
@@ -179,13 +177,14 @@ Future<RenderState> loadSlowReport() async =>
     RenderState.fromMap(const <String, Object?>{'slowReport': 'Complete'});
 ```
 
-## Browser Runtime & Streaming Coordinator (`v3.6.2`)
+## Browser Runtime & Streaming Coordinator (`v3.7.0`)
 
-Install `@microsoft/webui@3.6.2`, `@microsoft/webui-framework@3.6.2`, and
-`@microsoft/webui-delivery@3.6.2` in `web/package.json` and bundle your
-`<head>` streaming coordinator (`web/streaming.ts`, gated via
-`<if condition="streaming">` in `web/index.html`) alongside your end-of-`<body>`
-application entry (`web/index.ts`) with `esbuild --splitting`:
+Install `@microsoft/webui@3.7.0`, `@microsoft/webui-framework@3.7.0`, and
+`@microsoft/webui-delivery@3.7.0` in `web/package.json`, emit AOT client modules
+with `webui build --modules-out web/.webui`, and bundle your `<head>` streaming
+coordinator (`web/streaming.ts`, gated via `<if condition="streaming">` in
+`web/index.html`) alongside your end-of-`<body>` application entry
+(`web/index.ts`) with `esbuild --splitting --alias:#webui/aot=./web/.webui/aot`:
 
 ```ts
 // web/streaming.ts — <head> async coordinator on streamed pages
@@ -220,12 +219,20 @@ import {
   routeBoundaries,
   viewTransitions,
 } from '@microsoft/webui-delivery/router.js';
+import { registerAotClient } from '#webui/aot/entry.client.mjs';
+import { loadRouteAotClient } from '#webui/aot/routes.client.mjs';
 import './app-counter/app-counter.js';
 import './telemetry-feed/telemetry-feed.js';
 
-startRuntime({ styles: inlineStyles, staticHosts });
+startRuntime({
+  client: registerAotClient,
+  aotRoutes: loadRouteAotClient,
+  styles: inlineStyles,
+  staticHosts,
+});
 
 new WebUIRouter().start({
+  aotRoutes: loadRouteAotClient,
   boundaries: routeBoundaries,
   cache: navigationCache(),
   excludePaths: ['/stream'],
@@ -246,15 +253,19 @@ gated while `<webui-route style="display: none">` transitions remain permitted:
   to `style-src-elem`.
 - **External CDN `assetBase`:** Extend `scriptSrc` and `styleSrcElem` (for
   example `["'self'", 'https://cdn.example.com']`).
-- **Trusted Types:** Set `trustedTypes: true` (`trusted-types webui`); add
-  `'default'` to `extraTrustedTypesPolicies` when rendering FAST `<f-template>`
-  string templates.
+- **Trusted Types:** Set `trustedTypes: true` (`trustedTypesPolicyName` defaults
+  to `'webui'`, which `@microsoft/webui-framework` creates lazily with zero
+  client configuration; when overriding `trustedTypesPolicyName` to a custom
+  policy name, pair it on the client with
+  `trustedTypes: trustedTypesPolicy('<name>')` in `startRuntime` and
+  `startStreaming`). Add `'default'` to `extraTrustedTypesPolicies` when
+  rendering FAST `<f-template>` string templates.
 - **Authored inline scripts:** Read `webuiCspNonceOf(request)` in your shell
   state and bind `<script type="module" nonce="{{cspNonce}}">`.
 
 ## Progressive `<boundary>` HTML Streaming (`BoundaryResolution`)
 
-`WebUIDelivery.streamHtml` unifies all WebUI `v3.6.2` `<boundary>` delivery
+`WebUIDelivery.streamHtml` unifies all WebUI `v3.7.0` `<boundary>` delivery
 modes through `sealed class BoundaryResolution`:
 
 - **Inline at HTML cursor (`BoundaryResolution.inline`, `BoundaryResolution.inlineCurrent`):**
@@ -285,12 +296,12 @@ modes through `sealed class BoundaryResolution`:
 
 Keep `protocol.bin` and bundler intermediate outputs outside your public asset
 directory (`dist/public`). As defense in depth, `createWebUIStaticHandler`
-blocks `protocol.bin`, `sdk.json`, `projection.json`, `webui-projection.json`,
-native libraries (`*.so`, `*.so.*`, `*.a`, `*.dylib`, `*.dll`, `*.lib`,
-`*.pdb`), bundler lazy sidecars (`lazy.webui.js` and `lazy.*.webui.js`),
-`--emit-js-ssr` server modules (`*.ssr.mjs`), TypeScript declarations (`*.d.ts`,
-`*.d.mts`, `*.d.cts`), disabled `*.map`, dotfiles (unless
-`allowWellKnown: true`), percent-encoded path tricks, Windows NTFS 8.3
+blocks `protocol.bin`, `sdk.json`, `webui.toml`, `projection.json`,
+`webui-projection.json`, native libraries (`*.so`, `*.so.*`, `*.a`, `*.dylib`,
+`*.dll`, `*.lib`, `*.pdb`), bundler lazy sidecars (`lazy.webui.js` and
+`lazy.*.webui.js`), `--emit-js-ssr` server modules (`*.ssr.mjs`), TypeScript
+declarations (`*.d.ts`, `*.d.mts`, `*.d.cts`), disabled `*.map`, dotfiles
+(unless `allowWellKnown: true`), percent-encoded path tricks, Windows NTFS 8.3
 short-name aliases, and inner symlinks with `404 Not Found`.
 
 Content-addressed `_webui/packs/<owner>.<16-hex>.json` (including deduplicated

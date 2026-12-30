@@ -14,6 +14,7 @@ const int _maxStaticSegmentDepth = 32;
 const Set<String> _blockedExactLowerFileNames = <String>{
   'protocol.bin',
   'sdk.json',
+  'webui.toml',
   'lazy.webui.js',
   'projection.json',
   'webui-projection.json',
@@ -31,9 +32,12 @@ final RegExp _versionedSharedObjectPattern = RegExp(r'\.so(\..+)?$');
 /// - Returns `404 Not Found` (preserving `shelf.Cascade` fallthrough) on
 ///   non-`GET`/`HEAD` verbs, malformed percent-encoding, inner symlinks,
 ///   Windows NTFS 8.3 short-name aliases, dotfiles (unless [allowWellKnown] is
-///   `true` for leading `.well-known`), `protocol.bin`, `sdk.json`, native
-///   libraries, `lazy.webui.js`, `lazy.*.webui.js`, `*.ssr.mjs`, `*.d.ts`,
-///   `*.d.mts`, `*.d.cts`, and `*.map` (unless [serveSourceMaps] is `true`).
+///   `true` for leading `.well-known`), `protocol.bin`, `sdk.json`,
+///   `webui.toml`, native libraries, `lazy.webui.js`, `lazy.*.webui.js`,
+///   `*.ssr.mjs`, `*.d.ts`, `*.d.mts`, `*.d.cts`, and `*.map` (unless
+///   [serveSourceMaps] is `true`), while keeping browser chunks
+///   (`*.client.mjs`) and opt-in Service Worker WASM shards (`shards.json`,
+///   `shell.*.bin`, `shard.*.bin`) servable.
 /// - Attaches `X-Content-Type-Options: nosniff` and either
 ///   [webuiImmutableCacheControl] (for content-addressed WebUI packs, component
 ///   chunks, hashed stylesheets, and [immutableAssets]) or

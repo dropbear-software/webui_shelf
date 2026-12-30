@@ -15,12 +15,13 @@ import 'streaming.dart';
 final Uint8List _emptyBytes = Uint8List(0);
 final Uint8List _emptyJsonBytes = Uint8List.fromList(const <int>[0x7B, 0x7D]);
 
-const List<String> _routeVaryTokens = <String>['Accept', webuiInventoryHeader];
-const List<String> _templatesVaryTokens = <String>[webuiInventoryHeader];
+const List<String> _routeVaryTokens = <String>[
+  'Accept',
+  webuiStyleInventoryHeader,
+];
 
 /// Isolate-local HTTP delivery controller bridging [WebUIRenderer] to
-/// `package:shelf` routes, `/_webui/templates`, and progressive `<boundary>`
-/// HTML streams.
+/// `package:shelf` routes and progressive `<boundary>` HTML streams.
 final class WebUIDelivery {
   /// Creates an isolate-local [WebUIDelivery] wrapping [renderer].
   ///
@@ -33,7 +34,6 @@ final class WebUIDelivery {
     String? basePath,
     String defaultCacheControl = webuiNoStoreCacheControl,
     int maxInventoryHexLength = 4096,
-    int maxTemplateTags = 64,
     Duration defaultMaxPauseDuration = const Duration(seconds: 30),
     WebUIStreamDiagnosticCallback? onStreamDiagnostic,
   }) : this._(
@@ -42,7 +42,6 @@ final class WebUIDelivery {
          basePath: basePath,
          defaultCacheControl: defaultCacheControl,
          maxInventoryHexLength: maxInventoryHexLength,
-         maxTemplateTags: maxTemplateTags,
          defaultMaxPauseDuration: defaultMaxPauseDuration,
          onStreamDiagnostic: onStreamDiagnostic,
          sessionOpener: defaultSessionOpenerFor(renderer),
@@ -54,7 +53,6 @@ final class WebUIDelivery {
     required String? basePath,
     required String defaultCacheControl,
     required int maxInventoryHexLength,
-    required int maxTemplateTags,
     required Duration defaultMaxPauseDuration,
     required this._onStreamDiagnostic,
     required this._sessionOpener,
@@ -62,7 +60,6 @@ final class WebUIDelivery {
        _basePath = validateBasePath(basePath),
        _defaultCacheControl = defaultCacheControl,
        _maxInventoryHexLength = maxInventoryHexLength,
-       _maxTemplateTags = maxTemplateTags,
        _defaultMaxPauseDuration = defaultMaxPauseDuration {
     validateEntryId(defaultEntryId, 'defaultEntryId');
     if (defaultCacheControl.trim().isEmpty ||
@@ -82,13 +79,6 @@ final class WebUIDelivery {
         'Must be a positive even integer.',
       );
     }
-    if (maxTemplateTags < 1) {
-      throw ArgumentError.value(
-        maxTemplateTags,
-        'maxTemplateTags',
-        'Must be at least 1.',
-      );
-    }
     if (defaultMaxPauseDuration <= Duration.zero) {
       throw ArgumentError.value(
         defaultMaxPauseDuration,
@@ -105,28 +95,17 @@ final class WebUIDelivery {
   final String? _basePath;
   final String _defaultCacheControl;
   final int _maxInventoryHexLength;
-  final int _maxTemplateTags;
   final Duration _defaultMaxPauseDuration;
   final WebUIStreamDiagnosticCallback? _onStreamDiagnostic;
   final WebUIStreamSessionOpener _sessionOpener;
-
-  late final Handler _templatesHandler = _handleTemplatesRequest;
-
-  /// Hardened Shelf [Handler] serving on-demand component `<template>` JSON for
-  /// `GET /_webui/templates?t=<tags>&inv=<hex>`.
-  ///
-  /// Mount using `router.all('/_webui/templates', delivery.templatesHandler)` so
-  /// `HEAD` preserves `Content-Length` and unsupported verbs receive `405` with
-  /// `Allow: GET, HEAD`.
-  Handler get templatesHandler => _templatesHandler;
 
   /// Renders a matched route with automatic RFC 9110 `Accept` negotiation
   /// between full UTF-8 HTML and buffered WebUI partial JSON (`application/json`
   /// on `200` `GET`/`HEAD` requests).
   ///
   /// Preserves exact `Content-Length` on `HEAD` requests, merges
-  /// `Vary: Accept, X-WebUI-Inventory`, and short-circuits non-`200` partial
-  /// requests to `{}` without invoking `libwebui_ffi`.
+  /// `Vary: Accept, X-WebUI-Style-Inventory`, and short-circuits non-`200`
+  /// partial requests to `{}` without invoking `libwebui_ffi`.
   Response render(
     Request request, {
     RenderState state = const RenderState.empty(),
@@ -170,12 +149,15 @@ final class WebUIDelivery {
         );
       }
 
-      final rawInv = request.headers[webuiInventoryHeader] ?? '';
-      if (!validateInventoryHex(rawInv, maxLength: _maxInventoryHexLength)) {
+      final rawInv = request.headers[webuiStyleInventoryHeader] ?? '';
+      if (!validateStyleInventoryToken(
+        rawInv,
+        maxLength: _maxInventoryHexLength,
+      )) {
         return _jsonErrorResponse(
           request,
           statusCode: 400,
-          errorMessage: 'invalid X-WebUI-Inventory',
+          errorMessage: 'invalid X-WebUI-Style-Inventory',
           requiredVaryTokens: _routeVaryTokens,
         );
       }
@@ -280,12 +262,15 @@ final class WebUIDelivery {
         );
       }
 
-      final rawInv = request.headers[webuiInventoryHeader] ?? '';
-      if (!validateInventoryHex(rawInv, maxLength: _maxInventoryHexLength)) {
+      final rawInv = request.headers[webuiStyleInventoryHeader] ?? '';
+      if (!validateStyleInventoryToken(
+        rawInv,
+        maxLength: _maxInventoryHexLength,
+      )) {
         return _jsonErrorResponse(
           request,
           statusCode: 400,
-          errorMessage: 'invalid X-WebUI-Inventory',
+          errorMessage: 'invalid X-WebUI-Style-Inventory',
           requiredVaryTokens: _routeVaryTokens,
         );
       }
@@ -388,7 +373,7 @@ final class WebUIDelivery {
   }
 
   /// Renders a full UTF-8 HTML document without partial JSON `Accept`
-  /// negotiation and without forcing `Vary: Accept, X-WebUI-Inventory`.
+  /// negotiation and without forcing `Vary: Accept, X-WebUI-Style-Inventory`.
   Response renderHtml(
     Request request, {
     RenderState state = const RenderState.empty(),
@@ -581,116 +566,6 @@ final class WebUIDelivery {
     );
   }
 
-  Response _handleTemplatesRequest(Request request) {
-    _ensureRendererOpen();
-    if (request.method != 'GET' && request.method != 'HEAD') {
-      final errBytes = utf8.encode('{"error":"method not allowed"}');
-      return Response(
-        405,
-        body: errBytes,
-        headers: <String, String>{
-          'Allow': 'GET, HEAD',
-          'Content-Type': webuiJsonContentType,
-          'Content-Length': '${errBytes.length}',
-          'Cache-Control': webuiNoStoreCacheControl,
-          'X-Content-Type-Options': 'nosniff',
-        },
-      );
-    }
-
-    final rawQuery = request.requestedUri.query;
-    if (rawQuery.length > maxTemplatesQueryLength) {
-      return _jsonErrorResponse(
-        request,
-        statusCode: 400,
-        errorMessage: 'query string exceeds maximum length',
-        requiredVaryTokens: _templatesVaryTokens,
-      );
-    }
-
-    final Map<String, List<String>> queryParams;
-    try {
-      queryParams = request.requestedUri.queryParametersAll;
-    } on FormatException {
-      return _jsonErrorResponse(
-        request,
-        statusCode: 400,
-        errorMessage: 'malformed query encoding',
-        requiredVaryTokens: _templatesVaryTokens,
-      );
-    }
-
-    final invValues = queryParams['inv'];
-    if (invValues != null && invValues.length > 1) {
-      return _jsonErrorResponse(
-        request,
-        statusCode: 400,
-        errorMessage: 'duplicate inv query parameter',
-        requiredVaryTokens: _templatesVaryTokens,
-      );
-    }
-
-    final queryInv = (invValues != null && invValues.isNotEmpty)
-        ? invValues.first
-        : '';
-    final headerInv = request.headers[webuiInventoryHeader] ?? '';
-    if (queryInv.isNotEmpty &&
-        !validateInventoryHex(queryInv, maxLength: _maxInventoryHexLength)) {
-      return _jsonErrorResponse(
-        request,
-        statusCode: 400,
-        errorMessage: 'invalid inv query parameter',
-        requiredVaryTokens: _templatesVaryTokens,
-      );
-    }
-    if (headerInv.isNotEmpty &&
-        !validateInventoryHex(headerInv, maxLength: _maxInventoryHexLength)) {
-      return _jsonErrorResponse(
-        request,
-        statusCode: 400,
-        errorMessage: 'invalid X-WebUI-Inventory',
-        requiredVaryTokens: _templatesVaryTokens,
-      );
-    }
-    final effectiveInv = queryInv.isNotEmpty ? queryInv : headerInv;
-
-    final rawTags = queryParams['t'];
-    if (rawTags == null || rawTags.isEmpty) {
-      return _jsonErrorResponse(
-        request,
-        statusCode: 400,
-        errorMessage: 'missing t query parameter',
-        requiredVaryTokens: _templatesVaryTokens,
-      );
-    }
-    final validatedTags = parseAndValidateTemplateTags(
-      rawTags,
-      maxTags: _maxTemplateTags,
-    );
-    if (validatedTags == null) {
-      return _jsonErrorResponse(
-        request,
-        statusCode: 400,
-        errorMessage: 'invalid component tag names',
-        requiredVaryTokens: _templatesVaryTokens,
-      );
-    }
-
-    final payloadBytes = renderer.renderComponentTemplatesBytes(
-      validatedTags,
-      inventoryHex: effectiveInv,
-    );
-    return _bufferedResponse(
-      request,
-      statusCode: 200,
-      bytes: payloadBytes,
-      contentType: webuiJsonContentType,
-      cacheControl: webuiNoStoreCacheControl,
-      callerHeaders: null,
-      requiredVaryTokens: _templatesVaryTokens,
-    );
-  }
-
   Response _bufferedResponse(
     Request request, {
     required int statusCode,
@@ -752,7 +627,6 @@ WebUIDelivery createWebUIDeliveryForTesting(
   String? basePath,
   String defaultCacheControl = webuiNoStoreCacheControl,
   int maxInventoryHexLength = 4096,
-  int maxTemplateTags = 64,
   Duration defaultMaxPauseDuration = const Duration(seconds: 30),
   WebUIStreamDiagnosticCallback? onStreamDiagnostic,
   required WebUIStreamSessionOpener sessionOpener,
@@ -762,7 +636,6 @@ WebUIDelivery createWebUIDeliveryForTesting(
   basePath: basePath,
   defaultCacheControl: defaultCacheControl,
   maxInventoryHexLength: maxInventoryHexLength,
-  maxTemplateTags: maxTemplateTags,
   defaultMaxPauseDuration: defaultMaxPauseDuration,
   onStreamDiagnostic: onStreamDiagnostic,
   sessionOpener: sessionOpener,

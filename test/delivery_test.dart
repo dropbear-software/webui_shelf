@@ -18,15 +18,16 @@ void main() {
       delivery = WebUIDelivery(renderer);
     });
 
-    test('re-exports consumer value types, v3.6.2 SDK version, and BoundaryResolution subtypes from webui_shelf.dart', () {
+    test('re-exports consumer value types, v3.7.0 SDK version, and BoundaryResolution subtypes from webui_shelf.dart', () {
       expect(delivery.renderer, same(renderer));
-      expect(webuiSdkVersion, equals('3.6.2'));
+      expect(webuiSdkVersion, equals('3.7.0'));
+      expect(webuiPrefetchHeader, equals('X-WebUI-Prefetch'));
       expect(
         webuiDeliveryRequestHeaders,
         equals(const <String>[
-          'X-WebUI-Inventory',
           'X-WebUI-Style-Inventory',
           'X-WebUI-Build',
+          'X-WebUI-Prefetch',
         ]),
       );
       expect(
@@ -124,10 +125,6 @@ void main() {
         throwsArgumentError,
       );
       expect(
-        () => WebUIDelivery(renderer, maxTemplateTags: 0),
-        throwsArgumentError,
-      );
-      expect(
         () => WebUIDelivery(renderer, defaultMaxPauseDuration: Duration.zero),
         throwsArgumentError,
       );
@@ -161,7 +158,7 @@ void main() {
         expect(res.headers['Content-Type'], equals(webuiHtmlContentType));
         expect(res.headers['Cache-Control'], equals(webuiNoStoreCacheControl));
         expect(res.headers['X-Content-Type-Options'], equals('nosniff'));
-        expect(res.headers['Vary'], equals('Accept, X-WebUI-Inventory'));
+        expect(res.headers['Vary'], equals('Accept, X-WebUI-Style-Inventory'));
 
         final csp = res.headers['Content-Security-Policy']!;
         final body = await res.readAsString();
@@ -196,35 +193,56 @@ void main() {
             ),
           );
 
-      // 1. Partial navigation request: skips htmlShellState & omits injection.
+      // 1. Partial navigation request: skips htmlShellState & omits injection,
+      //    forwarding raw hex and build-guarded X-WebUI-Style-Inventory tokens.
       final partialRes = await handler(
         Request(
           'GET',
           Uri.parse('http://localhost/users/42'),
           headers: const <String, String>{
             'Accept': 'application/json',
-            'X-WebUI-Inventory': '0a',
+            'X-WebUI-Style-Inventory': '0a',
           },
         ),
       );
       expect(partialRes.statusCode, equals(200));
       expect(partialRes.headers['Content-Type'], equals(webuiJsonContentType));
-      expect(partialRes.headers['Vary'], equals('Accept, X-WebUI-Inventory'));
+      expect(
+        partialRes.headers['Vary'],
+        equals('Accept, X-WebUI-Style-Inventory'),
+      );
       expect(
         partialRes.headers.containsKey('Content-Security-Policy'),
         isFalse,
       );
       expect(shellCalls, equals(0));
       expect(partialCalls, equals(1));
+      expect(renderer.partialCalls.single.inventoryHex, equals('0a'));
 
       final partialJson =
           jsonDecode(await partialRes.readAsString()) as Map<String, Object?>;
       expect(partialJson['path'], equals('/users/42'));
-      expect(partialJson['inventory'], equals('0a'));
+      expect(partialJson['styleInventory'], equals('0a'));
+      expect(partialJson.containsKey('templates'), isFalse);
+      expect(partialJson.containsKey('inventory'), isFalse);
       expect(
         partialJson['state'],
         equals(const <String, Object?>{'userId': '42'}),
       );
+
+      final guardedRes = delivery.render(
+        Request(
+          'GET',
+          Uri.parse('http://localhost/users/42'),
+          headers: const <String, String>{
+            'Accept': 'application/json',
+            'X-WebUI-Style-Inventory': 'v1:0a',
+          },
+        ),
+        state: RenderState.fromMap(const <String, Object?>{'userId': '42'}),
+      );
+      expect(guardedRes.statusCode, equals(200));
+      expect(renderer.partialCalls.last.inventoryHex, equals('v1:0a'));
 
       // 2. Full HTML navigation request: runs shell then partial sequentially with injection.
       final order = <String>[];
@@ -285,7 +303,10 @@ void main() {
           equals(webuiJsonContentType),
         );
         expect(partial404.headers['Content-Length'], equals('2'));
-        expect(partial404.headers['Vary'], equals('Accept, X-WebUI-Inventory'));
+        expect(
+          partial404.headers['Vary'],
+          equals('Accept, X-WebUI-Style-Inventory'),
+        );
         expect(await partial404.readAsString(), equals('{}'));
         expect(callbackInvocations, equals(0));
         expect(renderer.renderCalls, isEmpty);
@@ -321,42 +342,120 @@ void main() {
       },
     );
 
-    test(
-      'preserves HEAD Content-Length with empty body and rejects bad inventory',
-      () async {
-        final getRes = delivery.render(
-          Request('GET', Uri.parse('http://localhost/')),
-          state: RenderState.fromMap(const <String, Object?>{'k': 'value'}),
-        );
-        final expectedLen = getRes.headers['Content-Length'];
-        expect(int.parse(expectedLen!), greaterThan(20));
+    test('preserves HEAD Content-Length with empty body and rejects bad X-WebUI-Style-Inventory on GET and HEAD across render and renderRoute', () async {
+      final getRes = delivery.render(
+        Request('GET', Uri.parse('http://localhost/')),
+        state: RenderState.fromMap(const <String, Object?>{'k': 'value'}),
+      );
+      final expectedLen = getRes.headers['Content-Length'];
+      expect(int.parse(expectedLen!), greaterThan(20));
 
-        final headRes = delivery.render(
-          Request('HEAD', Uri.parse('http://localhost/')),
-          state: RenderState.fromMap(const <String, Object?>{'k': 'value'}),
-        );
-        expect(headRes.headers['Content-Length'], equals(expectedLen));
-        expect(await headRes.readAsString(), isEmpty);
+      final headRes = delivery.render(
+        Request('HEAD', Uri.parse('http://localhost/')),
+        state: RenderState.fromMap(const <String, Object?>{'k': 'value'}),
+      );
+      expect(headRes.headers['Content-Length'], equals(expectedLen));
+      expect(await headRes.readAsString(), isEmpty);
 
-        final badInvRes = delivery.render(
-          Request(
-            'GET',
-            Uri.parse('http://localhost/'),
-            headers: const <String, String>{
-              'Accept': 'application/json',
-              'X-WebUI-Inventory': 'not-hex',
-            },
-          ),
-        );
-        expect(badInvRes.statusCode, equals(400));
-        expect(badInvRes.headers['Content-Type'], equals(webuiJsonContentType));
-        expect(badInvRes.headers['Vary'], equals('Accept, X-WebUI-Inventory'));
-        expect(
-          await badInvRes.readAsString(),
-          contains('invalid X-WebUI-Inventory'),
-        );
-      },
-    );
+      // render: GET & HEAD 400 invalid X-WebUI-Style-Inventory.
+      final badInvGet = delivery.render(
+        Request(
+          'GET',
+          Uri.parse('http://localhost/'),
+          headers: const <String, String>{
+            'Accept': 'application/json',
+            'X-WebUI-Style-Inventory': 'not-hex',
+          },
+        ),
+      );
+      expect(badInvGet.statusCode, equals(400));
+      expect(badInvGet.headers['Content-Type'], equals(webuiJsonContentType));
+      expect(
+        badInvGet.headers['Vary'],
+        equals('Accept, X-WebUI-Style-Inventory'),
+      );
+      final badInvErrorLen = badInvGet.headers['Content-Length'];
+      expect(int.parse(badInvErrorLen!), greaterThan(0));
+      expect(
+        await badInvGet.readAsString(),
+        contains('invalid X-WebUI-Style-Inventory'),
+      );
+
+      final badInvHead = delivery.render(
+        Request(
+          'HEAD',
+          Uri.parse('http://localhost/'),
+          headers: const <String, String>{
+            'Accept': 'application/json',
+            'X-WebUI-Style-Inventory': 'not-hex',
+          },
+        ),
+      );
+      expect(badInvHead.statusCode, equals(400));
+      expect(badInvHead.headers['Content-Type'], equals(webuiJsonContentType));
+      expect(
+        badInvHead.headers['Vary'],
+        equals('Accept, X-WebUI-Style-Inventory'),
+      );
+      expect(badInvHead.headers['Content-Length'], equals(badInvErrorLen));
+      expect(await badInvHead.readAsString(), isEmpty);
+
+      // renderRoute: GET & HEAD 400 invalid X-WebUI-Style-Inventory without evaluating partialState.
+      var routePartialCalls = 0;
+      final badRouteGet = await delivery.renderRoute(
+        Request(
+          'GET',
+          Uri.parse('http://localhost/users/42'),
+          headers: const <String, String>{
+            'Accept': 'application/json',
+            'X-WebUI-Style-Inventory': 'v1:odd',
+          },
+        ),
+        partialState: () {
+          routePartialCalls++;
+          return const <String, Object?>{'userId': '42'};
+        },
+      );
+      expect(badRouteGet.statusCode, equals(400));
+      expect(badRouteGet.headers['Content-Type'], equals(webuiJsonContentType));
+      expect(
+        badRouteGet.headers['Vary'],
+        equals('Accept, X-WebUI-Style-Inventory'),
+      );
+      expect(badRouteGet.headers['Content-Length'], equals(badInvErrorLen));
+      expect(
+        await badRouteGet.readAsString(),
+        contains('invalid X-WebUI-Style-Inventory'),
+      );
+      expect(routePartialCalls, equals(0));
+
+      final badRouteHead = await delivery.renderRoute(
+        Request(
+          'HEAD',
+          Uri.parse('http://localhost/users/42'),
+          headers: const <String, String>{
+            'Accept': 'application/json',
+            'X-WebUI-Style-Inventory': ':0a',
+          },
+        ),
+        partialState: () {
+          routePartialCalls++;
+          return const <String, Object?>{'userId': '42'};
+        },
+      );
+      expect(badRouteHead.statusCode, equals(400));
+      expect(
+        badRouteHead.headers['Content-Type'],
+        equals(webuiJsonContentType),
+      );
+      expect(
+        badRouteHead.headers['Vary'],
+        equals('Accept, X-WebUI-Style-Inventory'),
+      );
+      expect(badRouteHead.headers['Content-Length'], equals(badInvErrorLen));
+      expect(await badRouteHead.readAsString(), isEmpty);
+      expect(routePartialCalls, equals(0));
+    });
 
     test(
       'strips basePath on segment boundaries and short-circuits mismatches',

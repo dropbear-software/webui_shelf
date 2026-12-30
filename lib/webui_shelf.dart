@@ -43,9 +43,9 @@ export 'src/headers.dart'
         webuiDeliveryRequestHeaders,
         webuiHtmlContentType,
         webuiImmutableCacheControl,
-        webuiInventoryHeader,
         webuiJsonContentType,
         webuiNoStoreCacheControl,
+        webuiPrefetchHeader,
         webuiRevalidateCacheControl,
         webuiStyleInventoryHeader;
 export 'src/negotiation.dart' show acceptsWebUIPartial;

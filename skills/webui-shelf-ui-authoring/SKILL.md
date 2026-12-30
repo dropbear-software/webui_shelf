@@ -1,13 +1,13 @@
 ---
 name: webui-shelf-ui-authoring
 description: >-
-  Use when authoring, editing, or reviewing Microsoft WebUI v3.6.2 frontend
+  Use when authoring, editing, or reviewing Microsoft WebUI v3.7.0 frontend
   files (.html, .css, .ts) in a package:webui_shelf project. Covers loading the
   version-matched offline reference via webui reference --path, HTML-first
   templates, scriptless vs WebUIElement islands, Light vs Shadow DOM,
   per-component CSS strategy overrides, directives (<if>, <for>, <route>,
-  <outlet>, <boundary>, <fallback>), opt-in startRuntime/startStreaming
-  capabilities, and webui --format json validation.
+  <outlet>, <boundary>, <fallback>), AOT client modules (#webui/aot/*), opt-in
+  startRuntime/startStreaming capabilities, and webui --format json validation.
 ---
 
 # Canonical Microsoft WebUI Frontend Authoring
@@ -63,14 +63,14 @@ The `webui` CLI embeds the full version-matched WebUI authoring reference and `d
   ```
 - `:host`, `::slotted`, and runtime `<slot>` are compile-time errors in regular Light DOM components; wrap a scriptless Light DOM primitive in `<template w-inline>` (or `<template w-inline="host">`) when you need compile-time static `<slot>` projection without Shadow DOM.
 
-## Document Entry (`index.html`), `<boundary>` Scope & `v3.6.2` Browser Entries
+## Document Entry (`index.html`), `<boundary>` Scope & `v3.7.0` Browser Entries
 
 ### Critical CSP3 & `<boundary>` Placement Rules
 
 - **Never author `<style nonce="{{cspNonce}}">` inside `index.html`.** WebUI's parser treats authored `<style>` blocks in `index.html` as raw verbatim HTML and does **not** evaluate `{{...}}` attribute bindings on `<style>`, failing `webuiCspMiddleware`'s `style-src-elem 'self' 'nonce-<N>'` policy. Put document-root rules in an external stylesheet (`<link rel="stylesheet" href="/transitions.css">`), and put component styles in paired `<tag>.css` files. `nonce="{{cspNonce}}"` **is** evaluated on `<script>` tags in `index.html`.
 - **Light-DOM (`deferrable == true`) vs. Shadow-DOM (`deferrable == false`) `<boundary>` scope (`v3.6.1+`):** Out-of-order deferral (`<fallback>` and boolean `defer`) is supported in any Document TreeScope (Light DOM) HTML parent outside ShadowRoots — including entry `<body>`/`<if>`, Light-DOM `<template>` component templates, and child routes mounted inside a Light-DOM `<outlet />` shell (pass `spans: streamingSpans` to `startStreaming`). Authoring `<fallback>` or `defer` directly or transitively inside a ShadowRoot fails `webui build` with `boundary-not-deferrable`; Shadow-DOM `<boundary>` slots (without `<fallback>` or `defer`) stream sequentially in order.
 
-### Canonical `web/index.html`, `web/streaming.ts`, and `web/index.ts` (`v3.6.2`)
+### Canonical `web/index.html`, `web/streaming.ts`, and `web/index.ts` (`v3.7.0`)
 
 ```html
 <!-- web/index.html -->
@@ -144,20 +144,31 @@ import {
   routeBoundaries,
   viewTransitions,
 } from '@microsoft/webui-delivery/router.js';
+import { registerAotClient } from '#webui/aot/entry.client.mjs';
+import { loadRouteAotClient } from '#webui/aot/routes.client.mjs';
 import './app-counter/app-counter.js';
 
+// `registerAotClient` and `loadRouteAotClient` register compiled AOT templates only —
+// import eager authored WebUIElement modules explicitly. For route-scoped lazy component
+// definitions, define tag-keyed `const loaders = { 'admin-panel': () => import('./admin-panel/admin-panel.js') }`,
+// pass `aotRoutes: withRouteLoaders(loadRouteAotClient, loaders)` (`withRouteLoaders` from
+// `@microsoft/webui-framework/runtime.js`) to `startRuntime(...)`, and pass `loaders` alongside
+// `aotRoutes: loadRouteAotClient` to `router.start(...)`.
 // Match `styles` to your `webui build --css` flag (`inlineStyles` for `--css style`,
 // `linkStyles` from `styles/link.js` for `--css link`, `moduleStyles` for `--css module`,
 // or an array `[inlineStyles, linkStyles]` when per-component `*.link.css` / `*.style.css`
 // / `*.module.css` overrides mix strategies), and pass `staticHosts` when routes render
 // scriptless components.
 startRuntime({
+  client: registerAotClient,
+  aotRoutes: loadRouteAotClient,
   styles: inlineStyles,
   staticHosts,
 });
 
 const router = new WebUIRouter();
 router.start({
+  aotRoutes: loadRouteAotClient,
   boundaries: routeBoundaries,
   cache: navigationCache(),
   excludePaths: ['/stream'],
@@ -190,10 +201,10 @@ AppCounter.define('app-counter');
 
 ## Validate Every Authoring Change
 
-After editing any `.html`, `.css`, or `.ts` file under `web/`, validate both template compilation and TypeScript types before running the Dart server:
+After editing any `.html`, `.css`, or `.ts` file under `web/`, validate both template/AOT client module compilation and TypeScript types before running the Dart server:
 
 ```sh
-npx --prefix web webui --format json build web --out dist/protocol.bin --plugin webui --css style
+npx --prefix web webui --format json build web --out dist/protocol.bin --modules-out web/.webui --plugin webui --css style
 npx --prefix web tsc --noEmit -p web/tsconfig.json
 ```
 

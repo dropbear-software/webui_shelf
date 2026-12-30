@@ -6,8 +6,11 @@ void main() {
   group('mergeVaryHeader', () {
     test('creates canonical Vary header when existing is null or empty', () {
       expect(
-        mergeVaryHeader(null, const <String>['Accept', 'X-WebUI-Inventory']),
-        equals('Accept, X-WebUI-Inventory'),
+        mergeVaryHeader(null, const <String>[
+          'Accept',
+          'X-WebUI-Style-Inventory',
+        ]),
+        equals('Accept, X-WebUI-Style-Inventory'),
       );
       expect(
         mergeVaryHeader('   ', const <String>['Accept']),
@@ -21,16 +24,19 @@ void main() {
         expect(
           mergeVaryHeader('Accept-Encoding, accept, Origin', const <String>[
             'Accept',
-            'X-WebUI-Inventory',
+            'X-WebUI-Style-Inventory',
           ]),
-          equals('Accept-Encoding, accept, Origin, X-WebUI-Inventory'),
+          equals('Accept-Encoding, accept, Origin, X-WebUI-Style-Inventory'),
         );
       },
     );
 
     test('preserves Vary: * untouched per RFC 9110 §12.5.5', () {
       expect(
-        mergeVaryHeader('*', const <String>['Accept', 'X-WebUI-Inventory']),
+        mergeVaryHeader('*', const <String>[
+          'Accept',
+          'X-WebUI-Style-Inventory',
+        ]),
         equals('*'),
       );
       expect(
@@ -39,8 +45,11 @@ void main() {
       );
       expect(mergeVaryHeader('Accept', const <String>['*']), equals('*'));
       expect(
-        mergeVaryHeader('Accept', const <String>['', 'X-WebUI-Inventory']),
-        equals('Accept, X-WebUI-Inventory'),
+        mergeVaryHeader('Accept', const <String>[
+          '',
+          'X-WebUI-Style-Inventory',
+        ]),
+        equals('Accept, X-WebUI-Style-Inventory'),
       );
     });
   });
@@ -61,7 +70,10 @@ void main() {
           contentLength: 128,
           explicitCacheControl: null,
           defaultCacheControl: webuiNoStoreCacheControl,
-          requiredVaryTokens: const <String>['Accept', 'X-WebUI-Inventory'],
+          requiredVaryTokens: const <String>[
+            'Accept',
+            'X-WebUI-Style-Inventory',
+          ],
         );
 
         expect(merged['Content-Type'], equals(webuiHtmlContentType));
@@ -70,7 +82,7 @@ void main() {
         expect(merged['Cache-Control'], equals('private, max-age=30'));
         expect(
           merged['Vary'],
-          equals('Accept-Encoding, accept, X-WebUI-Inventory'),
+          equals('Accept-Encoding, accept, X-WebUI-Style-Inventory'),
         );
         expect(merged['X-Request-Id'], equals('req-1'));
         expect(merged.containsKey('content-type'), isFalse);
@@ -190,115 +202,76 @@ void main() {
     );
   });
 
-  group('validateInventoryHex', () {
+  group('validateStyleInventoryToken', () {
     test('accepts empty string and valid even-length mixed-case ASCII hex', () {
-      expect(validateInventoryHex(''), isTrue);
-      expect(validateInventoryHex('00'), isTrue);
-      expect(validateInventoryHex('0123456789abcdefABCDEF'), isTrue);
-      expect(validateInventoryHex('ff' * 2048, maxLength: 4096), isTrue);
+      expect(validateStyleInventoryToken(''), isTrue);
+      expect(validateStyleInventoryToken('00'), isTrue);
+      expect(validateStyleInventoryToken('0123456789abcdefABCDEF'), isTrue);
+      expect(validateStyleInventoryToken('ff' * 2048, maxLength: 4096), isTrue);
     });
 
-    test('rejects odd length, non-hex chars, and lengths above maxLength', () {
-      expect(validateInventoryHex('0'), isFalse);
-      expect(validateInventoryHex('abc'), isFalse);
-      expect(validateInventoryHex('0g'), isFalse);
-      expect(validateInventoryHex('0G'), isFalse);
-      expect(validateInventoryHex('0/'), isFalse);
-      expect(validateInventoryHex('0:'), isFalse);
-      expect(validateInventoryHex('0`'), isFalse);
-      expect(validateInventoryHex('0@'), isFalse);
-      expect(validateInventoryHex(' 0'), isFalse);
-      expect(validateInventoryHex('ff' * 2049, maxLength: 4096), isFalse);
+    test('accepts build-guarded <buildId>:<hex> tokens matching resolve_client_inventory', () {
+      expect(validateStyleInventoryToken('v1:0a'), isTrue);
+      expect(validateStyleInventoryToken('v1:'), isTrue);
       expect(
-        () => validateInventoryHex('00', maxLength: 0),
-        throwsArgumentError,
+        validateStyleInventoryToken('sha256:0123456789abcdef:0a1B'),
+        isTrue,
       );
+      expect(validateStyleInventoryToken('sha256:abcd:0a'), isTrue);
       expect(
-        () => validateInventoryHex('00', maxLength: 3),
-        throwsArgumentError,
-      );
-    });
-  });
-
-  group('parseAndValidateTemplateTags', () {
-    test(
-      'parses multi-param and comma-joined tags with first-seen deduplication',
-      () {
-        expect(
-          parseAndValidateTemplateTags(const <String>[
-            'user-card,metric-card',
-            'user-card,nav-shell_1.v2',
-          ]),
-          equals(const <String>['user-card', 'metric-card', 'nav-shell_1.v2']),
-        );
-      },
-    );
-
-    test('enforces maxTags on raw segment count before deduplication', () {
-      final sixtyFourDupes = List<String>.filled(64, 'a-b').join(',');
-      expect(
-        parseAndValidateTemplateTags(<String>[sixtyFourDupes], maxTags: 64),
-        equals(const <String>['a-b']),
-      );
-
-      final sixtyFiveDupes = List<String>.filled(65, 'a-b').join(',');
-      expect(
-        parseAndValidateTemplateTags(<String>[sixtyFiveDupes], maxTags: 64),
-        isNull,
-      );
-      expect(
-        () => parseAndValidateTemplateTags(const <String>['a-b'], maxTags: 0),
-        throwsArgumentError,
+        validateStyleInventoryToken('v1b:${'ff' * 2046}', maxLength: 4096),
+        isTrue,
       );
     });
 
-    test(
-      'rejects empty, non-hyphenated, uppercase, reserved, and >128-char tags',
-      () {
-        expect(parseAndValidateTemplateTags(const <String>[]), isNull);
-        expect(parseAndValidateTemplateTags(const <String>['']), isNull);
-        expect(
-          parseAndValidateTemplateTags(const <String>['a-b,,c-d']),
-          isNull,
-        );
-        expect(parseAndValidateTemplateTags(const <String>[',a-b']), isNull);
-        expect(parseAndValidateTemplateTags(const <String>['a-b,']), isNull);
-        expect(parseAndValidateTemplateTags(const <String>['div']), isNull);
-        expect(
-          parseAndValidateTemplateTags(const <String>['User-Card']),
-          isNull,
-        );
-        expect(parseAndValidateTemplateTags(const <String>['1-card']), isNull);
-        expect(parseAndValidateTemplateTags(const <String>['-card']), isNull);
+    test('rejects odd/non-hex raw strings, malformed <buildId>:<hex> tokens, and lengths above maxLength', () {
+      // Raw hex failures.
+      expect(validateStyleInventoryToken('0'), isFalse);
+      expect(validateStyleInventoryToken('abc'), isFalse);
+      expect(validateStyleInventoryToken('0g'), isFalse);
+      expect(validateStyleInventoryToken('0G'), isFalse);
+      expect(validateStyleInventoryToken('0/'), isFalse);
+      expect(validateStyleInventoryToken('0`'), isFalse);
+      expect(validateStyleInventoryToken('0@'), isFalse);
+      expect(validateStyleInventoryToken(' 0'), isFalse);
 
-        for (final reserved in <String>[
-          'annotation-xml',
-          'color-profile',
-          'font-face',
-          'font-face-src',
-          'font-face-uri',
-          'font-face-format',
-          'font-face-name',
-          'missing-glyph',
-        ]) {
-          expect(
-            parseAndValidateTemplateTags(<String>[reserved]),
-            isNull,
-            reason: 'Reserved HTML tag $reserved must be rejected',
-          );
-        }
+      // Empty <buildId> prefix failures.
+      expect(validateStyleInventoryToken(':'), isFalse);
+      expect(validateStyleInventoryToken(':0a'), isFalse);
 
-        final exact128 = 'a-${'b' * 126}';
-        expect(exact128.length, equals(128));
-        expect(
-          parseAndValidateTemplateTags(<String>[exact128]),
-          equals(<String>[exact128]),
-        );
+      // Control, whitespace, and non-ASCII <buildId> failures.
+      expect(validateStyleInventoryToken('v 1:0a'), isFalse);
+      expect(validateStyleInventoryToken(' v1:0a'), isFalse);
+      expect(validateStyleInventoryToken('v1\t:0a'), isFalse);
+      expect(validateStyleInventoryToken('v1\x00:0a'), isFalse);
+      expect(validateStyleInventoryToken('v1\r\n:0a'), isFalse);
+      expect(validateStyleInventoryToken('v1\x7f:0a'), isFalse);
+      expect(validateStyleInventoryToken('v1\u00e9:0a'), isFalse);
 
-        final over128 = 'a-${'b' * 127}';
-        expect(over128.length, equals(129));
-        expect(parseAndValidateTemplateTags(<String>[over128]), isNull);
-      },
-    );
+      // Odd or non-hex <hex> suffix failures.
+      expect(validateStyleInventoryToken('v1:0'), isFalse);
+      expect(validateStyleInventoryToken('v1:abc'), isFalse);
+      expect(validateStyleInventoryToken('v1:zz'), isFalse);
+      expect(validateStyleInventoryToken('v1:0g'), isFalse);
+      expect(validateStyleInventoryToken('sha256:abcd:1'), isFalse);
+
+      // maxLength boundary enforcement.
+      expect(
+        validateStyleInventoryToken('ff' * 2049, maxLength: 4096),
+        isFalse,
+      );
+      expect(
+        validateStyleInventoryToken('v1bc:${'ff' * 2046}', maxLength: 4096),
+        isFalse,
+      );
+      expect(
+        () => validateStyleInventoryToken('00', maxLength: 0),
+        throwsArgumentError,
+      );
+      expect(
+        () => validateStyleInventoryToken('00', maxLength: 3),
+        throwsArgumentError,
+      );
+    });
   });
 }

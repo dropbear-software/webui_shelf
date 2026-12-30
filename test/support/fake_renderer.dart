@@ -39,22 +39,7 @@ final class RecordedPartialCall {
   /// Target request pathname.
   final String requestPath;
 
-  /// Client inventory hex bitmask.
-  final String inventoryHex;
-}
-
-/// Recorded `renderComponentTemplatesBytes` call on [FakeWebUIRenderer].
-final class RecordedTemplatesCall {
-  /// Creates a [RecordedTemplatesCall].
-  const RecordedTemplatesCall({
-    required this.componentTags,
-    required this.inventoryHex,
-  });
-
-  /// Requested custom-element tag list.
-  final List<String> componentTags;
-
-  /// Client inventory hex bitmask.
+  /// Client style-inventory token (`X-WebUI-Style-Inventory`).
   final String inventoryHex;
 }
 
@@ -107,9 +92,6 @@ final class FakeWebUIRenderer implements WebUIRenderer {
 
   /// Recorded `renderPartialBytes` calls.
   final List<RecordedPartialCall> partialCalls = <RecordedPartialCall>[];
-
-  /// Recorded `renderComponentTemplatesBytes` calls.
-  final List<RecordedTemplatesCall> templatesCalls = <RecordedTemplatesCall>[];
 
   /// Total number of streaming sessions opened (`onListen` invocations).
   int openStreamCalls = 0;
@@ -193,34 +175,21 @@ final class FakeWebUIRenderer implements WebUIRenderer {
         inventoryHex: inventoryHex,
       ),
     );
+    final colonIdx = inventoryHex.lastIndexOf(':');
+    final rawHex = colonIdx == -1
+        ? inventoryHex
+        : inventoryHex.substring(colonIdx + 1);
     final payload = <String, Object?>{
-      'state': jsonDecode(stateJson),
-      'templates': const <String, String>{},
-      'componentStyles': const <String, String>{},
-      'inventory': inventoryHex.isEmpty ? '01' : inventoryHex,
+      'buildId': 'fake-build',
+      'styleInventory': rawHex.isEmpty ? '01' : rawHex,
+      'componentStyles': <String, Object?>{
+        'resources': rawHex.isEmpty
+            ? const <String, String>{'metric-card': ':host{display:block}'}
+            : const <String, String>{},
+      },
       'path': requestPath,
       'chain': <String>[requestPath],
-    };
-    return utf8.encode(jsonEncode(payload));
-  }
-
-  @override
-  Uint8List renderComponentTemplatesBytes(
-    List<String> componentTags, {
-    String inventoryHex = '',
-  }) {
-    _ensureOpen();
-    templatesCalls.add(
-      RecordedTemplatesCall(
-        componentTags: List<String>.unmodifiable(componentTags),
-        inventoryHex: inventoryHex,
-      ),
-    );
-    final payload = <String, Object?>{
-      'templates': <String, String>{
-        for (final tag in componentTags) tag: '<template id="$tag"></template>',
-      },
-      'inventory': inventoryHex.isEmpty ? '03' : inventoryHex,
+      'state': jsonDecode(stateJson),
     };
     return utf8.encode(jsonEncode(payload));
   }
@@ -262,7 +231,7 @@ final class FakeWebUIRenderer implements WebUIRenderer {
 }
 
 /// Deterministic in-memory [WebUIStreamSessionHandle] double mimicking WebUI
-/// `v3.6.2` Rust `ContinuationVm` and `SessionCore` state transitions (`start`,
+/// `v3.7.0` Rust `ContinuationVm` and `SessionCore` state transitions (`start`,
 /// `resume`, `resumeCurrent`, `deferredCount`, `update`, `advance`, `close`,
 /// `_retainedState` top-level overlays, `at_body_end` gating, and
 /// 128-updatable-occurrence enforcement).

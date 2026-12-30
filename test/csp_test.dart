@@ -231,7 +231,86 @@ void main() {
       );
     });
 
+    test('supports custom trustedTypesPolicyName with deduplication and omits default webui unless explicitly added', () async {
+      final customOnlyHandler = const Pipeline()
+          .addMiddleware(
+            webuiCspMiddleware(
+              config: const WebUICspConfig(
+                trustedTypes: true,
+                trustedTypesPolicyName: 'corp-webui',
+                extraTrustedTypesPolicies: <String>['default', 'corp-webui'],
+              ),
+            ),
+          )
+          .addHandler(
+            (_) => Response.ok(
+              '<html/>',
+              headers: const <String, String>{'Content-Type': 'text/html'},
+            ),
+          );
+
+      final customRes = await customOnlyHandler(
+        Request('GET', Uri.parse('http://localhost/')),
+      );
+      expect(
+        customRes.headers['Content-Security-Policy'],
+        endsWith(
+          "require-trusted-types-for 'script'; "
+          'trusted-types corp-webui default',
+        ),
+      );
+
+      final withWebuiExtraHandler = const Pipeline()
+          .addMiddleware(
+            webuiCspMiddleware(
+              config: const WebUICspConfig(
+                trustedTypes: true,
+                trustedTypesPolicyName: 'corp-webui',
+                extraTrustedTypesPolicies: <String>['webui'],
+              ),
+            ),
+          )
+          .addHandler(
+            (_) => Response.ok(
+              '<html/>',
+              headers: const <String, String>{'Content-Type': 'text/html'},
+            ),
+          );
+
+      final withWebuiRes = await withWebuiExtraHandler(
+        Request('GET', Uri.parse('http://localhost/')),
+      );
+      expect(
+        withWebuiRes.headers['Content-Security-Policy'],
+        endsWith(
+          "require-trusted-types-for 'script'; "
+          'trusted-types corp-webui webui',
+        ),
+      );
+    });
+
     test('validates directive tokens, Trusted Types policies, and reserved keys at startup', () {
+      expect(
+        () => webuiCspMiddleware(
+          config: const WebUICspConfig(trustedTypesPolicyName: ''),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => webuiCspMiddleware(
+          config: const WebUICspConfig(trustedTypesPolicyName: 'bad policy'),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => webuiCspMiddleware(
+          config: const WebUICspConfig(
+            trustedTypes: true,
+            trustedTypesPolicyName: 'my-policy; script-src *',
+          ),
+        ),
+        throwsArgumentError,
+      );
       expect(
         () => webuiCspMiddleware(
           config: const WebUICspConfig(scriptSrc: <String>["'self' https://x"]),

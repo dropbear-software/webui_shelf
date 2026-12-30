@@ -274,7 +274,6 @@ Handler buildExampleHandler({
   // Register explicit HEAD routes before GET on buffered routes so
   // shelf_router does not overwrite HEAD Content-Length with 0.
   final router = Router(notFoundHandler: notFoundCascade)
-    ..all('/_webui/templates', delivery.templatesHandler)
     ..head('/', homeHandler)
     ..get('/', homeHandler)
     ..head('/users/<id>', userHandler)
